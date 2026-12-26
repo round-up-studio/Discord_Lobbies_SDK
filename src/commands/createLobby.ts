@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { randomBytes } from 'crypto';
 import { getDiscordClient, getContext, getRichPresenceManager } from '../extension';
 import { sdkAdapter } from '../services/discordSDKSubprocess';
 
@@ -33,7 +34,7 @@ export async function createLobbyCommand() {
         placeHolder: 'Reviewing feature X implementation',
     });
 
-    const secret = Math.random().toString(36).substring(2, 15);
+    const secret = randomBytes(16).toString('hex');
 
     try {
         const lobbyId = await vscode.window.withProgress({

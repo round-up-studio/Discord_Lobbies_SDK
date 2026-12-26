@@ -614,6 +614,16 @@ export class DiscordSDKAdapter extends EventEmitter {
     }
 
     /**
+     * Get the signed-in user
+     */
+    async getCurrentUser(): Promise<{ id: string; username: string }> {
+        if (!this.isReady() || !this.subprocess) {
+            throw new Error('SDK not ready');
+        }
+        return await this.subprocess.executeCommand('get_current_user', {});
+    }
+
+    /**
      * Stub methods for future implementation
      */
     async getLobbyHandle(lobbyId: string): Promise<any> {

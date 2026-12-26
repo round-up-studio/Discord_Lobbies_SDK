@@ -84,16 +84,11 @@ export class CommandHandler {
 			})
 		);
 
-		// Join voice command
+		// Join voice command - voice works inside lobbies
 		this.context.subscriptions.push(
-			vscode.commands.registerCommand('discord-vscode.joinVoice', async () => {
-				const isAuth = await this.authManager.isAuthenticated();
-				if (!isAuth) {
-					vscode.window.showWarningMessage('Please authenticate first: Discord: Authenticate');
-					return;
-				}
-				vscode.window.showInformationMessage('🎤 Voice feature coming soon!');
-			})
+			vscode.commands.registerCommand('discord-vscode.joinVoice', () =>
+				vscode.commands.executeCommand('discord-vscode.connectLobbyVoice')
+			)
 		);
 
 		// Select channel command

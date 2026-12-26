@@ -57,8 +57,11 @@ export class DiscordClient extends EventEmitter {
 				this.emit('voiceStateUpdate', data);
 			});
 
-			// Current user data would be fetched through separate API call if needed
-			// For now, we have the user from OAuth token decode
+			try {
+				this.setCurrentUser(await sdkAdapter.getCurrentUser());
+			} catch (error) {
+				console.warn('[DiscordClient] Could not read the signed-in user:', (error as Error).message);
+			}
 
 			const guilds = await sdkAdapter.getGuilds();
 			if (guilds) {
@@ -257,7 +260,7 @@ export class DiscordClient extends EventEmitter {
 
 	setCurrentUser(user: any): void {
 		this.currentUser = user;
-		console.log(`[DiscordClient] Current user set: ${user?.username} (${user?.id})`);
+		console.log('[DiscordClient] Current user set');
 	}
 
 	async getMessageEvents(): Promise<any[]> {

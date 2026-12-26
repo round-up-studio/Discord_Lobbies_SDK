@@ -28,22 +28,8 @@ export async function joinLobbyCommand(options?: { lobbyId?: string; secret?: st
         );
 
         if (choice === 'Rejoin current lobby') {
-            try {
-                await vscode.window.withProgress({
-                    location: vscode.ProgressLocation.Notification,
-                    title: `Rejoining ${currentLobby.title}...`,
-                    cancellable: false
-                }, async () => {
-                    // Reconfirm the join
-                    vscode.window.showInformationMessage(
-                        `✅ Joined: ${currentLobby.title}\nID: ${currentLobby.id}`
-                    );
-                });
-                return;
-            } catch (error) {
-                vscode.window.showErrorMessage(`Failed to join lobby: ${error}`);
-                return;
-            }
+            await performLobbyJoin(client, context, currentLobby.id, currentLobby.secret, currentLobby.title);
+            return;
         }
         // Otherwise fall through to join new lobby
     }
@@ -65,7 +51,7 @@ export async function joinLobbyCommand(options?: { lobbyId?: string; secret?: st
 
     const secret = await vscode.window.showInputBox({
         prompt: 'Enter lobby secret',
-        placeHolder: 'abc123xyz',
+        password: true,
         validateInput: (value) => {
             if (!value || value.trim().length === 0) {
                 return 'Secret cannot be empty';
@@ -78,7 +64,7 @@ export async function joinLobbyCommand(options?: { lobbyId?: string; secret?: st
         return;
     }
 
-    await performLobbyJoin(client, context, lobbyId, secret, undefined);
+    await performLobbyJoin(client, context, lobbyId.trim(), secret.trim(), undefined);
 }
 
 /**
@@ -99,6 +85,7 @@ async function performLobbyJoin(client: any, context: any, lobbyId: string, secr
                 console.log(`[JoinLobby] Calling Discord SDK CreateOrJoinLobby`);
                 console.log(`[JoinLobby] Expected lobby ID from invite: ${lobbyId}`);
                 
+                const lobbiesBefore: string[] = await client.getLobbyIds();
                 actualJoinedLobbyId = await client.createOrJoinLobby(secret);
                 
                 console.log(`[JoinLobby] ✅ createOrJoinLobby returned: ${actualJoinedLobbyId}`);
@@ -107,11 +94,14 @@ async function performLobbyJoin(client: any, context: any, lobbyId: string, secr
                 
                 // Verify we got the right lobby
                 if (actualJoinedLobbyId !== lobbyId) {
-                    console.warn(`[JoinLobby] ⚠️  SDK returned different lobby ID: ${actualJoinedLobbyId} vs requested ${lobbyId}`);
+                    // Discord opens a new, empty lobby for a secret it does not know
+                    if (!lobbiesBefore.includes(actualJoinedLobbyId!)) {
+                        await client.leaveLobby(actualJoinedLobbyId);
+                    }
+                    throw new Error('The secret does not belong to this lobby, or the lobby no longer exists.');
                 }
             } catch (sdkError) {
                 console.error('[JoinLobby] ❌ CRITICAL: SDK call failed completely:', sdkError);
-                vscode.window.showErrorMessage(`❌ Failed to join lobby with Discord SDK:\n${sdkError}`);
                 throw sdkError; // Don't continue if join failed
             }
 
@@ -178,7 +168,7 @@ async function performLobbyJoin(client: any, context: any, lobbyId: string, secr
                 // Refresh tree view
                 vscode.commands.executeCommand('discord-vscode.refreshLobbies');
             }
-            vscode.window.showInformationMessage(`✅ Joined: ${lobbyTitle}\nID: ${lobbyId}`);
+            vscode.window.showInformationMessage(`✅ Joined: ${finalTitle}\nID: ${lobbyId}`);
         });
     } catch (error) {
         vscode.window.showErrorMessage(`Failed to join lobby: ${error}`);

@@ -64,6 +64,14 @@ export async function inviteToLobbyCommand(friendId: string, friendName: string)
                 return;
             }
 
+            title = await vscode.window.showInputBox({
+                prompt: 'Enter lobby title (optional)',
+                placeHolder: 'Code Review Session'
+            });
+        }
+
+        // Discord does not hand out the secret again, and nobody can join without it
+        if (!secret) {
             secret = await vscode.window.showInputBox({
                 prompt: 'Enter lobby secret',
                 placeHolder: 'abc123xyz',
@@ -78,11 +86,6 @@ export async function inviteToLobbyCommand(friendId: string, friendName: string)
             if (!secret) {
                 return;
             }
-
-            title = await vscode.window.showInputBox({
-                prompt: 'Enter lobby title (optional)',
-                placeHolder: 'Code Review Session'
-            });
         }
     }
 

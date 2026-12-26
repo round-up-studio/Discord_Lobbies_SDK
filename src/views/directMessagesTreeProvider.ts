@@ -103,8 +103,8 @@ export class DirectMessagesTreeProvider implements vscode.TreeDataProvider<Disco
             item.tooltip = new vscode.MarkdownString(tooltipText);
             item.contextValue = 'dm';
             item.command = {
-              title: 'Send Direct Message',
-              command: 'discord-vscode.sendDMToFriend',
+              title: 'Open Chat',
+              command: 'discord-vscode.openChat',
               arguments: [friend.id, friend.username],
             };
             return item;

@@ -14,7 +14,7 @@ export async function sendCodeToLobbyCommand(lobbyId: string) {
     return;
   }
 
-  const fileName = editor.document.fileName.split('/').pop() || 'code.txt';
+  const fileName = editor.document.fileName.split(/[\\/]/).pop() || 'code.txt';
   const language = editor.document.languageId || 'plaintext';
   const selection = editor.selection;
   const fullFileLines = editor.document.lineCount;
@@ -44,7 +44,13 @@ export async function sendCodeToLobbyCommand(lobbyId: string) {
       shareType = 'selection';
     }
   } else {
-    // No selection - share entire file
+    // No selection - the whole file would be shared, so ask first
+    const choice = await vscode.window.showWarningMessage(
+      `Nothing is selected. Share the entire file ${fileName} (${fullFileLines} lines) with the lobby?`,
+      { modal: true },
+      'Share Entire File'
+    );
+    if (choice !== 'Share Entire File') return;
     selectedCode = editor.document.getText();
     shareType = 'file';
   }

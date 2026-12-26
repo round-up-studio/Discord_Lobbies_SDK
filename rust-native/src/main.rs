@@ -201,6 +201,8 @@ extern "C" {
     fn Discord_RelationshipHandle_Id(relationship: *mut DiscordRelationshipHandle) -> u64;
     fn Discord_RelationshipHandle_User(relationship: *mut DiscordRelationshipHandle, return_value: *mut DiscordUserHandle) -> bool;
     #[allow(dead_code)]
+    fn Discord_Client_GetCurrentUserV2(client: *mut DiscordClient, return_value: *mut DiscordUserHandle) -> bool;
+    fn Discord_UserHandle_Drop(user: *mut DiscordUserHandle);
     fn Discord_UserHandle_Id(user: *mut DiscordUserHandle) -> u64;
     fn Discord_UserHandle_Username(user: *mut DiscordUserHandle, return_value: *mut DiscordString);
     #[allow(dead_code)]
@@ -1251,6 +1253,29 @@ fn handle_command(req: &Request) -> Response {
                 }
             } else {
                 (false, None, Some("Missing args".to_string()))
+            }
+        }
+        "get_current_user" => {
+            let client_ptr = CLIENT_PTR.lock().map(|guard| *guard).unwrap_or(0);
+            if client_ptr == 0 {
+                (false, None, Some("SDK not initialized".to_string()))
+            } else {
+                let client_ref = unsafe { &mut *(client_ptr as *mut DiscordClient) };
+                let mut user = DiscordUserHandle { opaque: std::ptr::null_mut() };
+                if unsafe { Discord_Client_GetCurrentUserV2(client_ref, &mut user) } {
+                    let id = unsafe { Discord_UserHandle_Id(&mut user) };
+                    let mut name = DiscordString { ptr: std::ptr::null(), size: 0 };
+                    unsafe { Discord_UserHandle_Username(&mut user, &mut name) };
+                    let username = if name.ptr.is_null() || name.size == 0 {
+                        String::new()
+                    } else {
+                        unsafe { String::from_utf8_lossy(std::slice::from_raw_parts(name.ptr, name.size)).to_string() }
+                    };
+                    unsafe { Discord_UserHandle_Drop(&mut user) };
+                    (true, Some(serde_json::json!({"id": id.to_string(), "username": username})), None)
+                } else {
+                    (false, None, Some("Discord has not reported the current user yet".to_string()))
+                }
             }
         }
         "get_message" => {

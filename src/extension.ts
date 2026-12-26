@@ -50,6 +50,7 @@ import { SetupWizard } from './views/setupWizard';
 import { QuickAccessPanel } from './views/quickAccessPanel';
 import { DiagnosticsPanel } from './utils/diagnosticsPanel';
 import { ConnectionTester } from './utils/connectionTester';
+import { pickFriend, pickLobby } from './utils/pickers';
 
 // Global error handlers to catch uncaught exceptions
 process.on('uncaughtException', (error: Error) => {
@@ -577,22 +578,22 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Leave lobby command
     context.subscriptions.push(
-      vscode.commands.registerCommand('discord-vscode.leaveLobby', (item: any) => {
-        // Extract lobbyId from TreeItem if passed from context menu
-        const lobbyId = item?.lobbyId || item;
+      vscode.commands.registerCommand('discord-vscode.leaveLobby', async (item: any) => {
+        // Extract lobbyId from TreeItem if passed from context menu, otherwise ask
+        const lobbyId = item?.lobbyId || item || await pickLobby(discordClient, context, 'Which lobby do you want to leave?');
         if (lobbyId) {
-          leaveLobbyCommand(lobbyId);
+          await leaveLobbyCommand(lobbyId);
         }
       })
     );
 
     // Share code to lobby command
     context.subscriptions.push(
-      vscode.commands.registerCommand('discord-vscode.sendCodeToLobby', (item: any) => {
-        // Extract lobbyId from TreeItem if passed from context menu
-        const lobbyId = item?.lobbyId || item;
+      vscode.commands.registerCommand('discord-vscode.sendCodeToLobby', async (item: any) => {
+        // Extract lobbyId from TreeItem if passed from context menu, otherwise ask
+        const lobbyId = item?.lobbyId || (typeof item === 'string' && item) || await pickLobby(discordClient, context, 'Share code to which lobby?');
         if (lobbyId) {
-          sendCodeToLobbyCommand(lobbyId);
+          await sendCodeToLobbyCommand(lobbyId);
         }
       })
     );
@@ -627,45 +628,31 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Friend context menu commands
     context.subscriptions.push(
-      vscode.commands.registerCommand('discord-vscode.inviteToLobby', (item: any, lobbyId?: string, userName?: string) => {
-        // Extract from tree item if it's a friend item
-        if (item && item.type === 'friend') {
-          const friendId = item.id;
-          const friendName = item.label.replace('👤 ', '');
-          inviteToLobbyCommand(friendId, friendName);
-        } else if (lobbyId && userName) {
-          // Called directly with parameters
-          inviteToLobbyCommand(lobbyId, userName);
+      vscode.commands.registerCommand('discord-vscode.inviteToLobby', async (item: any, friendName?: string) => {
+        // From a friend in the tree, as (friendId, friendName), or from the Command Palette
+        const friend = item?.type === 'friend'
+          ? { id: item.id, username: item.label.replace('👤 ', '') }
+          : typeof item === 'string'
+            ? { id: item, username: friendName || 'Friend' }
+            : await pickFriend(discordClient, 'Who do you want to invite?');
+        if (friend) {
+          await inviteToLobbyCommand(friend.id, friend.username);
         }
       })
     );
 
     context.subscriptions.push(
-      vscode.commands.registerCommand('discord-vscode.sendDMToFriend', (item: any, messageText?: string) => {
-        // Handle both tree item context AND programmatic calls
-        let friendId: string;
-        let friendName: string;
-        let message: string | undefined;
-
-        if (typeof item === 'string') {
-          // Called programmatically: (friendId, messageText)
-          friendId = item;
-          message = messageText;
-          friendName = 'Friend'; // Will be fetched
-        } else {
-          // Called from tree: (treeItem, ...)
-          friendId = item.id;
-          friendName = item.label?.replace('👤 ', '') || 'Friend';
+      vscode.commands.registerCommand('discord-vscode.sendDMToFriend', async (item: any, messageText?: string) => {
+        // As (friendId, messageText) from the reply box, from a friend in the tree, or from the Command Palette
+        if (typeof item === 'string' && messageText) {
+          await sendDMToFriendDirect(item, 'Friend', messageText);
+          return;
         }
-
-        console.log('[sendDMToFriend command] Friend ID:', friendId, 'Name:', friendName);
-        
-        if (message) {
-          // Direct send with provided message (from reply)
-          sendDMToFriendDirect(friendId, friendName, message);
-        } else {
-          // Interactive send (from tree item)
-          sendDMToFriendCommand(friendId, friendName);
+        const friend = item?.id
+          ? { id: item.id, username: item.label?.replace('👤 ', '') || 'Friend' }
+          : await pickFriend(discordClient, 'Who do you want to message?');
+        if (friend) {
+          await sendDMToFriendCommand(friend.id, friend.username);
         }
       })
     );
@@ -679,16 +666,12 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Open Chat Command
     context.subscriptions.push(
-      vscode.commands.registerCommand('discord-vscode.openChat', (item: any, friendId?: string, friendName?: string) => {
-        // If called from tree item, item is the DiscordTreeItem and friendId/friendName are in args
-        if (item && item.type === 'friend' && friendId && friendName) {
-          // Called from tree item with arguments
-          console.log('[openChat] Opening chat with:', friendId, friendName);
-          chatViewProviderText.openChat(friendId, friendName);
-        } else if (item && typeof item === 'string' && friendId) {
-          // Called directly with friendId as first param
-          console.log('[openChat] Opening chat with:', item, friendId);
-          chatViewProviderText.openChat(item, friendId);
+      vscode.commands.registerCommand('discord-vscode.openChat', async (friendId?: string, friendName?: string) => {
+        const friend = typeof friendId === 'string'
+          ? { id: friendId, username: friendName || 'Friend' }
+          : await pickFriend(discordClient, 'Who do you want to chat with?');
+        if (friend) {
+          await chatViewProviderText.openChat(friend.id, friend.username);
         }
       })
     );
@@ -751,6 +734,11 @@ export async function activate(context: vscode.ExtensionContext) {
           console.log(`[Extension] Fetching message details for ID: ${messageId}`);
           const msgDetails = await sdkAdapter.getMessage(messageId.toString());
           
+          if (msgDetails && msgDetails.author_id === client.getCurrentUser()?.id) {
+            // Our own message: already shown when it was sent
+            return;
+          }
+
           if (msgDetails) {
             console.log(`[Extension] Message from author ${msgDetails.author_id}, channel ${msgDetails.channel_id}`);
             
@@ -836,6 +824,9 @@ export async function activate(context: vscode.ExtensionContext) {
               client.emit('message', {
                 id: msgId,
                 author_id: authorId,
+                author: { id: authorId, username: displayName },
+                // The chat view files direct messages under the sender's ID
+                channel_id: messageSource === 'dm' ? authorId : msgDetails?.channel_id,
                 content: content,
                 timestamp: timestamp
               });

@@ -39,7 +39,7 @@
       },
       {
         "command": "discord-vscode.joinVoice",
-        "title": "Discord: Join Voice Channel"
+        "title": "Discord: Join Lobby Voice"
       },
       {
         "command": "discord-vscode.selectChannel",
@@ -87,11 +87,11 @@
       },
       {
         "command": "discord-vscode.inviteToLobby",
-        "title": "Invite to Lobby"
+        "title": "Discord: Invite to Lobby"
       },
       {
         "command": "discord-vscode.sendDMToFriend",
-        "title": "Send Direct Message"
+        "title": "Discord: Send Direct Message"
       },
       {
         "command": "discord-vscode.openSharedCode",
@@ -170,13 +170,37 @@
       "view/title": [
         {
           "command": "discord-vscode.showQuickAccess",
-          "when": "view == disrd-vscode.serverTree",
+          "when": "view == discord-vscode.serverTree",
           "group": "inline@0"
         }
       ],
       "commandPalette": [
         {
           "command": "discord-vscode.showQuickAccess"
+        },
+        {
+          "command": "discord-vscode.selectChannel",
+          "when": "false"
+        },
+        {
+          "command": "discord-vscode.openSharedCode",
+          "when": "false"
+        },
+        {
+          "command": "discord-vscode.viewSharedCode",
+          "when": "false"
+        },
+        {
+          "command": "discord-vscode.copySharedCode",
+          "when": "false"
+        },
+        {
+          "command": "discord-vscode.deleteSharedCode",
+          "when": "false"
+        },
+        {
+          "command": "discord-vscode.toggleRichPresence",
+          "when": "false"
         }
       ],
       "view/item/context": [
