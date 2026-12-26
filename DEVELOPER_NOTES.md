@@ -135,10 +135,10 @@ npm run esbuild-watch
 - **Lifecycle Management**: Handles process restart on crash
 
 #### OAuth Authentication (src/services/auth.ts)
-- OAuth 2.0 flow with Discord
-- Token exchange via `oauthCallbackServer.ts` (local HTTP server on port 3000)
-- Secure storage using **VS Code Secret Storage API** (encrypted per user)
-- Automatic token refresh
+- Sign-in, renewal and sign-out are done by the Rust helper, directly with Discord
+- The helper hands new tokens over as one JSON line on stdout: `{"event":"token","data":{...}}`
+- **Never print a token, code, secret or message text to stderr or `console`**: VS Code writes both to log files
+- Stored with the **VS Code Secret Storage API** (encrypted per user)
 
 #### Lobby Message Poller (src/services/lobbyMessagePoller.ts)
 - **Polls Rust subprocess every 500ms** for new messages
@@ -190,13 +190,13 @@ Located in `DiscordSocialSdk-1.7.13152/`:
 ```
 User clicks "Authenticate" 
     ↓
-Opens Discord OAuth login
+Window reloads, the Rust helper starts
     ↓
-User approves permissions
+User approves the request in the Discord app
     ↓
-oauthCallbackServer.ts catches redirect
+Helper gets the token from Discord (PKCE, no client secret)
     ↓
-Token exchanged with Discord
+Token event on stdout
     ↓
 Stored in VS Code secrets (encrypted)
     ↓
@@ -299,19 +299,16 @@ npm run esbuild-watch
 # Necessary after modifying rust-native/src/
 ```
 
-## Environment Variables
-Required for development:
-- `DISCORD_CLIENT_ID` - OAuth client ID
-- `DISCORD_CLIENT_SECRET` - OAuth client secret
-- `DISCORD_REDIRECT_URI` - OAuth redirect URL (typically `http://127.0.0.1:3000/callback`)
+## Configuration
+There is nothing to configure. The public application ID is in `src/extension.ts`. To test with your own Discord application, change it there, turn on **Public Client** for the application and add the redirect `http://127.0.0.1/callback`.
 
-Stored securely in **VS Code Secret Storage** (encrypted per user, not in .env file)
+Never add a client secret: the extension does not need one, and everything in it is public.
 
 ## Testing
 
 ### Manual Testing
 1. Create a test Discord application at [Discord Developer Portal](https://discord.com/developers/applications)
-2. Configure OAuth credentials
+2. Turn on **Public Client**, add the redirect `http://127.0.0.1/callback` and set the ID in `src/extension.ts`
 3. Launch extension in debug mode (F5)
 4. Test OAuth flow and features
 
@@ -336,12 +333,11 @@ Press F5 in VS Code to:
    - Verify message response format
 
 3. **OAuth Debugging**
-   - Check port 3000 is available
-   - Monitor `oauthCallbackServer.ts` for redirects
-   - Verify token storage in VS Code secrets
+   - Look for the `[Rust]` lines in the Debug Console
+   - Run **Discord: Test Connection**
 
 4. **Rust Binary Issues**
-   - Check binary exists at `rust-native/target/release/discord-extension`
+   - Check binary exists at `rust-native/target/release/lobbies-sdk`
    - Verify Discord SDK libraries are loadable
    - Check `LD_LIBRARY_PATH` environment variable
 
@@ -386,8 +382,8 @@ Press F5 in VS Code to:
 
 ### Rust Subprocess Fails to Start
 **Error**: `Failed to spawn subprocess`
-- Check binary exists: `ls -la rust-native/target/release/discord-extension`
-- Verify permissions: `chmod +x rust-native/target/release/discord-extension`
+- Check binary exists: `ls -la rust-native/target/release/lobbies-sdk`
+- Verify permissions: `chmod +x rust-native/target/release/lobbies-sdk`
 - Rebuild: `./auto.sh`
 
 ### Lobbies Not Appearing
@@ -404,60 +400,23 @@ Press F5 in VS Code to:
 - Monitor stdout/stderr from subprocess
 - Add timeout error handling in `discordSubprocess.ts`
 
-### Port 3000 Already in Use
-**Error**: OAuth callback fails
-- Kill existing process: `lsof -ti:3000 | xargs kill -9`
-- Or change port in `src/services/oauthCallbackServer.ts`
+## Finding the helper and Discord's library
 
-## Cross-Platform Path Discovery
+`src/services/discordSubprocess.ts` has both lookups:
 
-### Problem Solved
-Previous versions used hardcoded relative paths that only worked for specific directory structures:
-- `../../rust-native` assumed specific nesting depth
-- Different on Linux vs Windows due to SDK location differences
-- Broke when project was cloned to different paths
-- Failed for new developers with different workspace structures
+- `findHelper()` picks `lobbies-sdk` for this computer from `rust-native/target`, or explains that the computer is not supported
+- `findSDKLibrary()` uses, in this order: the folder chosen in the setup wizard, `DISCORD_SDK_PATH`, the copy in `native/build/Release`, an unpacked `DiscordSocialSdk-*` folder in the project
 
-### Solution Implemented
-Both the **Rust binary** and **Discord SDK** are now discovered dynamically by searching upward through the directory hierarchy:
+The folder is added to `LD_LIBRARY_PATH` (Linux) or `PATH` (Windows) of the helper only.
 
-#### Binary Discovery (`findBinary()`)
-- Starts from `__dirname` and searches upward
-- Looks for `rust-native/target/release` or `rust-native/target/debug`
-- Works from any directory depth (dist or src)
-- Gracefully falls back to system PATH on Linux/macOS
-- **Result**: Works on any machine, any project location, any developer
+### Building the helper
 
-#### SDK Discovery (`findSDKPath()`)
-- Searches upward from binary directory for `DiscordSocialSdk-*` folder
-- **Platform-specific paths**:
-  - **Windows**: Uses `bin/release` (contains `.dll` files)
-  - **Linux/macOS**: Uses `lib/release` (contains `.so`/`.dylib` files)
-- **Architecture-aware**: Checks for ARM64 variants if available
-- Sets appropriate environment variables:
-  - Windows: Updates `PATH`
-  - Linux: Updates `LD_LIBRARY_PATH`
-  - macOS: Uses standard library loading
-
-#### Key Implementation Details
-```typescript
-// Example: Binary found at:
-// c:\Users\lukod\OneDrive\Desktop\discord-extension\rust-native\target\release\discord-extension.exe
-
-// SDK found at:
-// c:\Users\lukod\OneDrive\Desktop\discord-extension\DiscordSocialSdk-1.7.13152\discord_social_sdk\bin\release
-
-// Works from:
-// - Any git clone location
-// - Any developer machine
-// - Any future Windows/Linux/macOS update
-// - Any architecture (x64, arm64, etc.)
-```
+`cargo build --release --bin lobbies-sdk` in `rust-native` links against the library in `native/build/Release`. For Windows from Linux, use the target `x86_64-pc-windows-gnullvm` with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw).
 
 ### Files Modified
 - `src/services/discordSubprocess.ts`: 
-  - `findBinary()` - Dynamic binary discovery
-  - `findSDKPath()` - Dynamic SDK discovery
+  - `findHelper()` - Dynamic binary discovery
+  - `findSDKLibrary()` - Dynamic SDK discovery
   - `start()` - Platform/architecture-aware environment setup
 
 ### Testing Cross-Platform
@@ -505,13 +464,13 @@ Before committing changes affecting path resolution:
 
 ## OAuth Scopes Configuration
 
-**CRITICAL:** All scope definitions must be kept in sync across Node.js and Rust code.
-
 ### Required Scopes
 
 ```
-openid sdk.social_layer identify email guilds connections rpc
+openid sdk.social_layer identify guilds
 ```
+
+They are set in one place, `init_discord_sdk` in `rust-native/src/main.rs`. Ask only for what a feature uses.
 
 ### Scope Reference
 
@@ -520,31 +479,7 @@ openid sdk.social_layer identify email guilds connections rpc
 | `openid` | OpenID Connect protocol | SDK authorization |
 | `sdk.social_layer` | Discord Social SDK features | Lobbies, messaging, guild access |
 | `identify` | User ID and username | Identifying the user |
-| `email` | User email address | Account verification |
 | `guilds` | Access to servers and channels | Fetching server/channel lists |
-| `connections` | Connected social accounts | Displaying social links |
-| `rpc` | Rich Presence activities | Showing coding status |
-
-### Scope Locations (Must Stay in Sync)
-
-**Three locations that MUST be kept synchronized:**
-
-1. **src/services/auth.ts** (line 40)
-   ```typescript
-   private readonly SCOPES = 'openid sdk.social_layer identify email guilds connections rpc';
-   ```
-
-2. **src/extension.ts** (line 380 - OAuth URL)
-   ```
-   scope=openid+sdk.social_layer+identify+email+guilds+connections+rpc
-   ```
-
-3. **rust-native/src/main.rs** (line 2039)
-   ```rust
-   let scopes_str = b"openid sdk.social_layer identify email guilds connections rpc";
-   ```
-
-**See [OAUTH_SCOPES.md](./OAUTH_SCOPES.md) for full synchronization checklist.**
 
 ## Troubleshooting
 
@@ -554,9 +489,7 @@ openid sdk.social_layer identify email guilds connections rpc
 - Check activation events
 
 ### OAuth Flow Fails
-- Verify client ID and secret
-- Check redirect URI matches Discord app settings
-- Ensure token refresh is working
+- Check the application ID, **Public Client** and the redirect in the Discord Developer Portal
 
 ### Commands Don't Execute
 - Verify command ID in `package.json`

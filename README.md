@@ -21,8 +21,8 @@ Stop switching windows. Answer a friend, hop into a voice channel and send your 
       <p>A notification shows who messaged you and the first 80 characters. Click <strong>Reply</strong> and answer right in VS Code.</p>
     </td>
     <td width="50%" valign="top">
-      <strong>Join voice from the editor</strong>
-      <p>Join a voice channel, mute your microphone or turn off audio from the Command Palette.</p>
+      <strong>Talk from the editor</strong>
+      <p>Connect to your lobby's voice, mute your microphone or turn off audio from the Command Palette.</p>
     </td>
   </tr>
   <tr>
@@ -53,19 +53,21 @@ Stop switching windows. Answer a friend, hop into a voice channel and send your 
 
 - The **Discord desktop app**, running. Every feature talks to it.
 - **VS Code 1.80** or newer.
-- The **Discord Social SDK**, from the [Discord Developer Portal](https://discord.com/developers). [Developer Notes](DEVELOPER_NOTES.md) has the details.
+- **64-bit Windows** (10 or newer) or **64-bit Linux**. There is no Mac version yet.
 
-**1. Install the extension.** Download [`lobbies-sdk-0.0.6.vsix`](lobbies-sdk-0.0.6.vsix) from this repository. In VS Code, open the Extensions view, click **⋯** and choose **Install from VSIX...**. Or run:
+Nothing else to download: Discord's library comes with the extension.
+
+**1. Install the extension.** Download [`lobbies-sdk-0.0.7.vsix`](lobbies-sdk-0.0.7.vsix) from this repository. In VS Code, open the Extensions view, click **⋯** and choose **Install from VSIX...**. Or run:
 
 ```sh
-code --install-extension lobbies-sdk-0.0.6.vsix
+code --install-extension lobbies-sdk-0.0.7.vsix
 ```
 
 **2. Sign in.** Make sure the Discord desktop app is running, then:
 
-1. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
-2. Run **Discord: Authenticate**.
-3. Click the link and log in with your Discord account.
+1. Open the Command Palette (`Ctrl+Shift+P`).
+2. Run **Discord: Authenticate**. The window reloads once.
+3. Approve the request that opens in the Discord app.
 
 **3. Choose what to share.** Open the **Rich Presence** panel in the Discord sidebar. Everything is off by default:
 
@@ -74,6 +76,12 @@ code --install-extension lobbies-sdk-0.0.6.vsix
 - **Show Project Name**: your workspace name
 - **Show Lobby Name**: the lobby you're in
 - **Show Voice Channel**: your voice channel status
+
+### Upgrading from 0.0.6 or older
+
+**Please update to 0.0.7 and sign in again.** Older versions could write your Discord sign-in to VS Code's log files on your computer, and sent copies of messages through a relay server. Version 0.0.7 does neither. On its first start it ends the old sign-in and asks you for a new one.
+
+The old log files stay on your computer until VS Code clears them. Do not share them. You can delete them yourself: run **Developer: Open Logs Folder**, go up one level and remove the older folders.
 
 ## Messaging
 
@@ -95,13 +103,13 @@ code --install-extension lobbies-sdk-0.0.6.vsix
 With Rich Presence on, Discord sees:
 
 - File name and line number (if enabled)
-- Programming language
+- Programming language (if enabled)
 - Project name (if enabled)
 - Lobby and voice status (if enabled)
 
-**Never shared:** your actual code, passwords or personal files.
+Messages and code go to a friend or a lobby only when you send them, and only through Discord. Nothing passes through our servers.
 
-Your OAuth token is encrypted and never leaves your computer. See the [Privacy Policy](PRIVACY_POLICY.md) and [Terms of Use](TERMS_OF_USE.md).
+Your sign-in is kept in VS Code's encrypted secret storage and is only ever sent to Discord. See the [Privacy Policy](PRIVACY_POLICY.md) and [Terms of Use](TERMS_OF_USE.md).
 
 ## Troubleshooting
 
@@ -110,9 +118,9 @@ Your OAuth token is encrypted and never leaves your computer. See the [Privacy P
 - Check the Rich Presence panel: every setting starts OFF.
 - Restart VS Code and Discord.
 
-**Can't join voice channels**
+**Can't connect to lobby voice**
 - The Discord app must be running.
-- Check your permissions on that server.
+- Join or create a lobby first.
 - Make sure your microphone works.
 
 **Authentication failed**
@@ -124,14 +132,16 @@ Your OAuth token is encrypted and never leaves your computer. See the [Privacy P
 - Check that you're signed in and online.
 - Check that friends are messaging the account you signed in with.
 
+**Sending or joining suddenly fails for everyone**
+- Discord limits new apps to a small number of messages and lobbies every two hours. Try again later.
+
 ## How it's built
 
 **Rust + Discord Social SDK**, for native performance:
 
 - A Rust subprocess talks to the Discord Social SDK over FFI
-- Real-time messages through Discord Desktop IPC
-- Local encryption: your token never leaves your computer
-- No external API calls needed
+- Messages arrive through Discord's own library, with no server of ours in between
+- Your sign-in passes from the subprocess to VS Code's secret storage, and never into a log
 
 The full architecture, build steps and SDK setup are in [Developer Notes](DEVELOPER_NOTES.md). What's next is in the [Roadmap](ROADMAP.md).
 

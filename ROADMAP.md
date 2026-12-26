@@ -3,7 +3,7 @@
 ## Phase 1: Core Platform (v0.0.4) ✅ **RELEASED**
 
 ### Completed Features
-- **OAuth Authentication** - Secure Discord login via Vercel backend
+- **OAuth Authentication** - Sign-in through the Discord app
 - **Lobbies Integration** - Full SDK integration for lobby management
 - **Voice & Messaging** - Real-time communication in lobbies
 - **Cross-Platform Support** - Windows & Linux binaries
@@ -14,7 +14,7 @@
 ### Technical Foundation
 - Native C++ addon (`discord_social_sdk.node`)
 - Rust subprocess for lobbies (`lobbies-sdk`)
-- Vercel backend for secure OAuth token exchange
+- Token exchange directly between the helper and Discord
 - VS Code SecretStorage for credential management
 
 ---

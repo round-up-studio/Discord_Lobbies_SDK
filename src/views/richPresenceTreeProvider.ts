@@ -117,10 +117,10 @@ export class RichPresenceTreeProvider implements vscode.TreeDataProvider<RichPre
       const enabled = config.get<boolean>('enabled') ?? false;
       const showFileName = config.get<boolean>('showFileName') ?? false;
       const showFileLine = config.get<boolean>('showFileLine') ?? false;
-      const showLanguage = config.get<boolean>('showLanguage') ?? true;
+      const showLanguage = config.get<boolean>('showLanguage') ?? false;
       const showProject = config.get<boolean>('showProject') ?? false;
-      const showLobby = config.get<boolean>('showLobby') ?? true;
-      const showVoiceChannel = config.get<boolean>('showVoiceChannel') ?? true;
+      const showLobby = config.get<boolean>('showLobby') ?? false;
+      const showVoiceChannel = config.get<boolean>('showVoiceChannel') ?? false;
       const idleTimeout = config.get<number>('idleTimeout') ?? 300000;
 
       // Current status
