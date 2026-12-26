@@ -94,7 +94,7 @@ export class DMMessagePoller {
           // New message found!
           this.lastMessageIds.add(msgId);
           
-          console.log(`[DMMessagePoller] 💬 New DM from friend ${friendId}: ${msg.content.substring(0, 50)}`);
+          console.log(`[DMMessagePoller] 💬 New DM from friend ${friendId}`);
           
           // Trigger the same message handler as lobby messages
           vscode.commands.executeCommand('discord-vscode._onMessageCreated', msgId, Date.now());

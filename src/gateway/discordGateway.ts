@@ -386,7 +386,7 @@ export class DiscordGateway {
 			embeds: data.embeds
 		};
 		
-		console.log(`💬 New message in ${data.channel_id}: ${message.content.substring(0, 50)}...`);
+		console.log(`💬 New message in ${data.channel_id}`);
 		
 		if (this.onMessageCallback) {
 			this.onMessageCallback(message);

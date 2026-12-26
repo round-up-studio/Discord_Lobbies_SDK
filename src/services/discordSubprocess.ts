@@ -23,6 +23,16 @@ interface DiscordResponse {
     error?: string;
 }
 
+/**
+ * Last line of defence: the helper must never print sign-in data, but anything that looks like it is
+ * masked before a line can reach a log.
+ */
+export function redact(text: string): string {
+    return text
+        .replace(/\b(access|refresh|access_token|refresh_token|token|code|secret|verifier)(["']?\s*[=:]\s*["']?)[^\s,"'}]{8,}/gi, '$1$2***')
+        .replace(/\b[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_.-]{16,}/g, '***');
+}
+
 export class DiscordSubprocess extends EventEmitter {
     private process: ChildProcess | null = null;
     private requestId = 0;
@@ -368,15 +378,29 @@ export class DiscordSubprocess extends EventEmitter {
                     console.error('[DiscordSubprocess] stdin error:', err);
                 });
                 
-                let startupError = '';
+                let recentStderr = '';
+                let stdoutBuffer = '';
 
                 // Handle stdout (responses from Rust)
                 this.process.stdout!.on('data', (data: Buffer) => {
-                    const lines = data.toString().split('\n').filter(l => l.trim());
-                    // Silently process without logging (too verbose)
+                    // A chunk can end in the middle of a line, so keep the rest for the next one
+                    stdoutBuffer += data.toString();
+                    const lines = stdoutBuffer.split('\n');
+                    stdoutBuffer = lines.pop() || '';
                     for (const line of lines) {
+                        if (!line.trim()) continue;
                         try {
-                            const resp = JSON.parse(line) as DiscordResponse;
+                            const resp = JSON.parse(line);
+                            if (resp.event === 'token') {
+                                this.emit('sdk-token', {
+                                    access_token: resp.data.access_token,
+                                    refresh_token: resp.data.refresh_token || '',
+                                    token_type: resp.data.type_value === 1 ? 'Bearer' : 'Unknown',
+                                    expires_in: resp.data.expires_in,
+                                    type_value: resp.data.type_value
+                                });
+                                continue;
+                            }
                             const callback = this.pendingRequests.get(resp.id);
                             if (callback) {
                                 this.pendingRequests.delete(resp.id);
@@ -385,50 +409,18 @@ export class DiscordSubprocess extends EventEmitter {
                                 console.warn(`[DiscordSubprocess] No callback found for id=${resp.id}`);
                             }
                         } catch (e) {
-                            console.error('[DiscordSubprocess] Parse error:', e, 'Line:', line);
+                            console.error(`[DiscordSubprocess] Could not read a helper response (${line.length} characters)`);
                         }
                     }
                 });
 
-                // Handle stderr - capture all output for debugging
+                // Handle stderr - progress lines from the helper
                 this.process.stderr!.on('data', (data: Buffer) => {
-                    const msg = data.toString();
-                    startupError += msg; // Capture all stderr for error reporting
-                    
-                    // Filter out spam from polling commands (get_user_messages, get_message_events)
-                    const pollingSpamPatterns = [
-                        /Processing command: (get_user_messages|get_message_events)/,
-                        /Getting user messages:/,
-                        /GetUserMessages callback FIRED/,
-                        /No messages in response/,
-                        /Fetched \d+ messages/,
-                        /Sending response:.*bytes/
-                    ];
-                    const isPollingSpam = pollingSpamPatterns.some(pattern => pattern.test(msg));
-                    
-                    // Only log non-spam stderr
-                    if (!isPollingSpam) {
-                        console.error('[DiscordSubprocess] stderr:', msg);
-                    }
-                    
-                    // Capture OAuth token info for storage (new format with refresh token and type)
-                    const oauthMatch = msg.match(/OAuth_TOKEN_FOR_STORAGE: access=(.+?),refresh=(.+?),expires=(\d+),type=(\d+)/);
-                    if (oauthMatch) {
-                        const accessToken = oauthMatch[1].trim();
-                        const refreshToken = oauthMatch[2].trim();
-                        const expiresIn = parseInt(oauthMatch[3]);
-                        const tokenType = parseInt(oauthMatch[4]);
-                        
-                        // Emit token data object with token type
-                        const tokenData = {
-                            access_token: accessToken,
-                            refresh_token: refreshToken === 'NONE' ? '' : refreshToken,
-                            token_type: tokenType === 1 ? 'Bearer' : 'Unknown',
-                            expires_in: expiresIn,
-                            type_value: tokenType  // Store the numeric type value too
-                        };
-                        console.log('[DiscordSubprocess] Captured OAuth token for storage:', accessToken.substring(0, 20) + '...');
-                        this.emit('sdk-token', tokenData);
+                    const msg = redact(data.toString());
+                    recentStderr = (recentStderr + msg).slice(-2000);
+                    const isPolling = /(get_user_messages|get_message_events|Getting user messages|GetUserMessages|No messages in response|Fetched \d+ messages|Sending response:)/.test(msg);
+                    if (!isPolling) {
+                        console.log('[DiscordSubprocess]', msg.trimEnd());
                     }
                 });
 
@@ -436,8 +428,8 @@ export class DiscordSubprocess extends EventEmitter {
                 this.process.on('exit', (code: number | null, signal: string | null) => {
                     console.warn(`[DiscordSubprocess] Exited with code: ${code}, signal: ${signal}`);
                     if (code !== 0 && code !== null) {
-                        if (startupError) {
-                            console.error('[DiscordSubprocess] Startup error:', startupError);
+                        if (recentStderr) {
+                            console.error('[DiscordSubprocess] Last helper output:', recentStderr);
                         }
                         // Log hex code for Windows error codes
                         if (code > 0) {

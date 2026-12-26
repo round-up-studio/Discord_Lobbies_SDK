@@ -148,7 +148,6 @@ export class DiscordGatewayClient extends EventEmitter {
 
 		console.log('📤 Sending IDENTIFY payload to Gateway...');
 		console.log('   Token length:', this.token.length);
-		console.log('   Token starts with:', this.token.substring(0, 10));
 
 		// Calculate intents properly using bitwise OR
 		const GUILDS = 1 << 0;           // 1
@@ -172,7 +171,6 @@ export class DiscordGatewayClient extends EventEmitter {
 			}
 		};
 
-		console.log('📡 Identify payload:', JSON.stringify(identifyPayload, null, 2));
 		this.send(identifyPayload);
 	}
 

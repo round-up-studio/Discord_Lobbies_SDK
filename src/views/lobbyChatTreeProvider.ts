@@ -206,7 +206,7 @@ export class LobbyChatTreeProvider implements vscode.TreeDataProvider<LobbyMessa
       lobbyMessages.push(newMessage);
       this.messages.set(this.currentLobbyId, lobbyMessages);
       
-      console.log(`[LobbyChatTreeProvider] New message in lobby ${this.currentLobbyId}: ${newMessage.content.substring(0, 50)}`);
+      console.log(`[LobbyChatTreeProvider] New message in lobby ${this.currentLobbyId}`);
       this.refresh();
     } catch (error) {
       console.error('[LobbyChatTreeProvider] Failed to handle message:', error);

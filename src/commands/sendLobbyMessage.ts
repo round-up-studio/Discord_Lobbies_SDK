@@ -123,7 +123,7 @@ export async function sendLobbyMessageCommand() {
                 console.warn('[sendLobbyMessage] Relay failed (non-critical):', relayError);
             }
             
-            console.log(`[sendLobbyMessage] Message sent, checking for code: ${message.substring(0, 50)}...`);
+            console.log(`[sendLobbyMessage] Message sent, checking for code`);
             
             // Inline code detection - don't rely on export/import
             if (message.includes('```')) {

@@ -135,6 +135,22 @@ extern "C" {
     fn Discord_AuthorizationCodeVerifier_Challenge(verifier: *mut DiscordAuthorizationCodeVerifier, out: *mut DiscordAuthorizationCodeChallenge);
     fn Discord_AuthorizationCodeChallenge_Challenge(challenge: *mut DiscordAuthorizationCodeChallenge, out: *mut DiscordString);
     fn Discord_AuthorizationCodeVerifier_Verifier(verifier: *mut DiscordAuthorizationCodeVerifier, out: *mut DiscordString);
+    fn Discord_Client_RefreshToken(
+        client: *mut DiscordClient,
+        application_id: u64,
+        refresh_token: DiscordString,
+        callback: extern "C" fn(*mut DiscordClientResult, DiscordString, DiscordString, c_int, c_int, DiscordString, *mut c_void),
+        free_fn: extern "C" fn(*mut c_void),
+        user_data: *mut c_void,
+    );
+    fn Discord_Client_RevokeToken(
+        client: *mut DiscordClient,
+        application_id: u64,
+        token: DiscordString,
+        callback: extern "C" fn(*mut DiscordClientResult, *mut c_void),
+        free_fn: extern "C" fn(*mut c_void),
+        user_data: *mut c_void,
+    );
     fn Discord_Client_GetToken(
         client: *mut DiscordClient,
         app_id: u64,
@@ -407,7 +423,7 @@ fn handle_command(req: &Request) -> Response {
                         .unwrap_or(0);
                     
                     eprintln!("[Rust] Initialize request: app_id={}, token_len={}", app_id, token.len());
-                    match init_discord_sdk(token, app_id) {
+                    match init_discord_sdk(token, args.get("refresh_token").and_then(|v| v.as_str()), app_id) {
                         Ok(msg) => (true, Some(serde_json::json!({"status": msg})), None),
                         Err(e) => (false, None, Some(e)),
                     }
@@ -416,6 +432,19 @@ fn handle_command(req: &Request) -> Response {
                 }
             } else {
                 (false, None, Some("Missing args".to_string()))
+            }
+        }
+        "revoke_token" => {
+            let args = req.args.as_ref();
+            let token = args.and_then(|a| a.get("token")).and_then(|v| v.as_str()).unwrap_or("");
+            let app_id = args.and_then(|a| a.get("app_id")).and_then(|v| v.as_str()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            if token.is_empty() || app_id == 0 {
+                (false, None, Some("Missing token or application id".to_string()))
+            } else {
+                match revoke_token(token, app_id) {
+                    Ok(()) => (true, Some(serde_json::json!({"revoked": true})), None),
+                    Err(e) => (false, None, Some(e)),
+                }
             }
         }
         "disconnect" => {
@@ -1160,7 +1189,7 @@ fn handle_command(req: &Request) -> Response {
                                             "timestamp": timestamp,
                                         }));
                                         
-                                        eprintln!("[Rust] Message {}: {} (author: {})", msg_id, content, author_id);
+                                        eprintln!("[Rust] Message {} read ({} bytes)", msg_id, content.len());
                                     }
                                     
                                     *fetch_data.completed.lock().unwrap() = true;
@@ -1267,7 +1296,7 @@ fn handle_command(req: &Request) -> Response {
                                             }
                                         };
                                         
-                                        eprintln!("[Rust] Message found: {} - {}", msg_id, content);
+                                        eprintln!("[Rust] Message found: {} ({} bytes)", msg_id, content.len());
                                         
                                         unsafe {
                                             Discord_MessageHandle_Drop(&mut msg_handle);
@@ -1362,7 +1391,7 @@ fn handle_command(req: &Request) -> Response {
                                                 "".to_string()
                                             };
                                             
-                                            eprintln!("[Rust]   Message #{}: id={}, author={}, content={}", i, msg_id, author_id, &content[..std::cmp::min(50, content.len())]);
+                                            eprintln!("[Rust]   Message #{}: id={} ({} bytes)", i, msg_id, content.len());
                                             
                                             msg_vec.push(serde_json::json!({
                                                 "id": msg_id.to_string(),
@@ -2026,7 +2055,7 @@ fn handle_command(req: &Request) -> Response {
                     values: std::ptr::null_mut(),
                 };
                 
-                eprintln!("[Rust] Creating or joining lobby with secret: {}", secret);
+                eprintln!("[Rust] Creating or joining lobby");
                 if let Ok(client_guard) = CLIENT_PTR.lock() {
                     if *client_guard != 0 {
                         let client_ref = unsafe { &mut *(*client_guard as *mut DiscordClient) };
@@ -2069,7 +2098,186 @@ fn handle_command(req: &Request) -> Response {
     }
 }
 
-fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
+/// Result of a token request (first sign-in or renewal).
+#[derive(Default)]
+struct TokenData {
+    done: Mutex<bool>,
+    access_token: Mutex<Option<String>>,
+    refresh_token: Mutex<Option<String>>,
+    expires_in: Mutex<Option<c_int>>,
+    token_type: Mutex<Option<c_int>>,
+}
+
+extern "C" fn get_token_callback(_result: *mut DiscordClientResult, access_token: DiscordString, refresh_token: DiscordString, token_type: c_int, expires_in: c_int, _scope: DiscordString, user_data: *mut c_void) {
+    eprintln!("[Rust] 🔥 GetToken callback FIRED!");
+    
+    // Check if GetToken was successful
+    unsafe {
+        if !Discord_ClientResult_Successful(_result) {
+            eprintln!("[Rust] ❌ GetToken FAILED - Discord returned error!");
+            let error_code = Discord_ClientResult_ErrorCode(_result);
+            let mut error_str = DiscordString { ptr: std::ptr::null(), size: 0 };
+            Discord_ClientResult_Error(_result, &mut error_str);
+            if !error_str.ptr.is_null() && error_str.size > 0 {
+                let error_msg = String::from_utf8_lossy(std::slice::from_raw_parts(error_str.ptr, error_str.size));
+                eprintln!("[Rust] Error code: {}, Message: {}", error_code, error_msg);
+            } else {
+                eprintln!("[Rust] Error code: {} (no message)", error_code);
+            }
+            let data = &*(user_data as *const Arc<TokenData>);
+            *data.done.lock().unwrap() = true;
+            return;
+        }
+    }
+    
+    unsafe {
+        let data = &*(user_data as *const Arc<TokenData>);
+        if !access_token.ptr.is_null() && access_token.size > 0 {
+            let token_str = String::from_utf8_lossy(std::slice::from_raw_parts(access_token.ptr, access_token.size)).to_string();
+            eprintln!("[Rust] ✅ Got access token (len={})", token_str.len());
+            *data.access_token.lock().unwrap() = Some(token_str);
+        } else {
+            eprintln!("[Rust] ❌ GetToken FAILED: access_token is NULL!");
+            eprintln!("[Rust] Discord IPC may have failed or code is invalid");
+        }
+        
+        // Capture refresh token for long-term storage
+        if !refresh_token.ptr.is_null() && refresh_token.size > 0 {
+            let refresh_str = String::from_utf8_lossy(std::slice::from_raw_parts(refresh_token.ptr, refresh_token.size)).to_string();
+            eprintln!("[Rust] ✅ Got refresh token (len={})", refresh_str.len());
+            *data.refresh_token.lock().unwrap() = Some(refresh_str);
+        } else {
+            eprintln!("[Rust] ⚠️  Refresh token is NULL - won't be able to auto-refresh");
+        }
+        
+        // Capture expiration time
+        *data.expires_in.lock().unwrap() = Some(expires_in);
+        eprintln!("[Rust] ✅ Token expires in: {} seconds", expires_in);
+        
+        // Capture token type from Discord
+        *data.token_type.lock().unwrap() = Some(token_type);
+        eprintln!("[Rust] ✅ Token type from Discord: {} (1=Bearer)", token_type);
+        
+        *data.done.lock().unwrap() = true;
+    }
+}
+extern "C" fn get_token_free(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        unsafe { let _ = Box::from_raw(ptr as *mut Arc<TokenData>); }
+    }
+}
+
+/// Send the sign-in to the extension as one JSON line on stdout, which only the parent process reads.
+/// stderr ends up in the VS Code log files, so tokens must never go there.
+fn send_token_event(access: &str, refresh: Option<&str>, expires_in: c_int, token_type: c_int) {
+    let event = serde_json::json!({
+        "event": "token",
+        "data": {
+            "access_token": access,
+            "refresh_token": refresh.unwrap_or(""),
+            "expires_in": expires_in,
+            "type_value": token_type
+        }
+    });
+    let mut out = std::io::stdout().lock();
+    if writeln!(out, "{}", event).and_then(|_| out.flush()).is_err() {
+        eprintln!("[Rust] Could not pass the sign-in to the extension");
+    }
+}
+
+fn discord_string(text: &str) -> DiscordString {
+    DiscordString { ptr: text.as_ptr(), size: text.len() }
+}
+
+/// Run SDK callbacks until `done` returns true. Returns false when the time is up.
+fn wait_for(seconds: u64, done: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(seconds) {
+        unsafe { Discord_RunCallbacks(); }
+        if done() { return true; }
+        thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Ask Discord for a new access token. Returns (type, access token) and passes the new sign-in to the extension.
+unsafe fn renew_token(client: *mut DiscordClient, app_id: u64, refresh: &str) -> Result<(c_int, String), String> {
+    let data = Arc::new(TokenData::default());
+    let user_data = Box::into_raw(Box::new(Arc::clone(&data))) as *mut c_void;
+    Discord_Client_RefreshToken(client, app_id, discord_string(refresh), get_token_callback, get_token_free, user_data);
+    if !wait_for(30, || *data.done.lock().unwrap()) {
+        return Err("Token renewal timeout".to_string());
+    }
+    let access = data.access_token.lock().unwrap().clone().ok_or("Discord did not renew the sign-in")?;
+    let new_refresh = data.refresh_token.lock().unwrap().clone();
+    let expires_in = data.expires_in.lock().unwrap().unwrap_or(604800);
+    let token_type = data.token_type.lock().unwrap().unwrap_or(1);
+    send_token_event(&access, Some(new_refresh.as_deref().unwrap_or(refresh)), expires_in, token_type);
+    Ok((token_type, access))
+}
+
+struct RevokeData {
+    done: Mutex<bool>,
+    success: Mutex<bool>,
+}
+
+extern "C" fn revoke_callback(result: *mut DiscordClientResult, user_data: *mut c_void) {
+    unsafe {
+        let data = &*(user_data as *const Arc<RevokeData>);
+        *data.success.lock().unwrap() = Discord_ClientResult_Successful(result);
+        *data.done.lock().unwrap() = true;
+    }
+}
+
+extern "C" fn revoke_free(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        unsafe { let _ = Box::from_raw(ptr as *mut Arc<RevokeData>); }
+    }
+}
+
+/// End a sign-in at Discord, so its tokens stop working. Works with or without a connected client.
+fn revoke_token(token: &str, app_id: u64) -> Result<(), String> {
+    unsafe {
+        let connected = *CLIENT_PTR.lock().unwrap();
+        let mut temporary: Option<Box<DiscordClient>> = None;
+        let client: *mut DiscordClient = if connected != 0 {
+            connected as *mut DiscordClient
+        } else {
+            Discord_SetFreeThreaded();
+            let mut fresh = Box::new(DiscordClient { opaque: std::ptr::null_mut() });
+            Discord_Client_Init(fresh.as_mut());
+            Discord_Client_SetApplicationId(fresh.as_mut(), app_id);
+            let ptr: *mut DiscordClient = fresh.as_mut();
+            temporary = Some(fresh);
+            ptr
+        };
+        let data = Arc::new(RevokeData { done: Mutex::new(false), success: Mutex::new(false) });
+        let user_data = Box::into_raw(Box::new(Arc::clone(&data))) as *mut c_void;
+        Discord_Client_RevokeToken(client, app_id, discord_string(token), revoke_callback, revoke_free, user_data);
+        let finished = wait_for(10, || *data.done.lock().unwrap());
+        let success = *data.success.lock().unwrap();
+        if let Some(mut fresh) = temporary {
+            Discord_Client_Drop(fresh.as_mut());
+        }
+        if !finished { return Err("Discord did not answer the sign-out request".to_string()); }
+        if !success { return Err("Discord refused the sign-out request".to_string()); }
+        Ok(())
+    }
+}
+
+/// Queue the id of every new message for the extension.
+unsafe fn register_message_callback(client: *mut DiscordClient) {
+    extern "C" fn on_message_created(message_id: u64, _user_data: *mut c_void) {
+        if let Ok(mut events) = MESSAGE_EVENTS.lock() {
+            let timestamp = format!("{:?}", std::time::SystemTime::now());
+            events.push((message_id, timestamp));
+        }
+    }
+    extern "C" fn message_free(_ptr: *mut c_void) {}
+    Discord_Client_SetMessageCreatedCallback(client, on_message_created, message_free, std::ptr::null_mut());
+}
+
+fn init_discord_sdk(token: &str, refresh_token: Option<&str>, app_id: u64) -> Result<String, String> {
     unsafe {
         // CRITICAL: Tell SDK we're in a multi-threaded environment (Node.js subprocess)
         eprintln!("[Rust] Calling Discord_SetFreeThreaded (multi-threaded environment)");
@@ -2117,6 +2325,18 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         extern "C" fn status_free(_ptr: *mut c_void) {}
         
         Discord_Client_SetStatusChangedCallback(client.as_mut(), status_callback, status_free, std::ptr::null_mut());
+
+        // The stored sign-in has expired: renew it directly with Discord, or ask the user again
+        let mut token = token.to_string();
+        if let Some(refresh) = refresh_token.filter(|r| !r.is_empty()) {
+            token = match renew_token(client.as_mut(), app_id, refresh) {
+                Ok((token_type, access)) => format!("type={}:{}", token_type, access),
+                Err(e) => {
+                    eprintln!("[Rust] {} - asking for a new sign-in", e);
+                    "SDK_AUTH_REQUIRED".to_string()
+                }
+            };
+        }
 
         // Check if we have a stored token (not SDK_AUTH_REQUIRED marker)
         if token != "SDK_AUTH_REQUIRED" && token.len() > 20 {
@@ -2202,28 +2422,8 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
             let client_ptr: usize = Box::into_raw(client) as usize;
             *CLIENT_PTR.lock().unwrap() = client_ptr;
             
-            // Register message created callback for real-time message events
-            extern "C" fn on_message_created(message_id: u64, _user_data: *mut c_void) {
-                eprintln!("[Rust] 💬 MESSAGE_CREATED EVENT: message_id={}", message_id);
-                if let Ok(mut events) = MESSAGE_EVENTS.lock() {
-                    let timestamp = format!("{:?}", std::time::SystemTime::now());
-                    events.push((message_id, timestamp));
-                }
-            }
-            extern "C" fn message_free(_ptr: *mut c_void) {}
-            
-            let client_guard = CLIENT_PTR.lock().unwrap();
-            if *client_guard != 0 {
-                let client_ref = &mut *(*client_guard as *mut DiscordClient);
-                Discord_Client_SetMessageCreatedCallback(
-                    client_ref,
-                    on_message_created,
-                    message_free,
-                    std::ptr::null_mut(),
-                );
-                eprintln!("[Rust] ✅ Message created callback registered");
-            }
-            drop(client_guard);
+            // Hear about new messages
+            register_message_callback(client_ptr as *mut DiscordClient);
             
             eprintln!("[Rust] Waiting for SDK to reach Ready status (need status >= 3)...");
             eprintln!("[Rust] Status meanings: 0=Uninitialized, 1=Connecting, 2=Connected, 3=Ready");
@@ -2314,7 +2514,7 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
                 let data = &*(user_data as *const Arc<AuthData>);
                 if !code.ptr.is_null() && code.size > 0 {
                     let code_str = String::from_utf8_lossy(std::slice::from_raw_parts(code.ptr, code.size)).to_string();
-                    eprintln!("[Rust] ✅ Authorization code: {} (len={})", code_str, code_str.len());
+                    eprintln!("[Rust] ✅ Authorization code received");
                     *data.code.lock().unwrap() = Some(code_str);
                 } else {
                     eprintln!("[Rust] ❌ Authorization code is NULL or empty!");
@@ -2357,12 +2557,12 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         Discord_AuthorizationArgs_SetClientId(auth_args.as_mut(), app_id);
         
         // Using v2's proven working scopes: spaces separator, openid required
-        let scopes_str = b"openid sdk.social_layer identify email guilds connections";
+        let scopes_str = b"openid sdk.social_layer identify guilds";
         let scopes = DiscordString {
             ptr: scopes_str.as_ptr() as *mut u8,
             size: scopes_str.len(),
         };
-        eprintln!("[Rust] Requesting scopes: openid sdk.social_layer identify email guilds connections");
+        eprintln!("[Rust] Requesting scopes: openid sdk.social_layer identify guilds");
         Discord_AuthorizationArgs_SetScopes(auth_args.as_mut(), scopes);
         Discord_AuthorizationArgs_SetCodeChallenge(auth_args.as_mut(), challenge_struct.as_mut());
         
@@ -2373,7 +2573,7 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         
         // Wait for authorization
         let auth_wait = std::time::Instant::now();
-        while auth_wait.elapsed() < Duration::from_secs(30) {
+        while auth_wait.elapsed() < Duration::from_secs(120) {
             Discord_RunCallbacks();
             if *auth_data.done.lock().unwrap() { break; }
             thread::sleep(Duration::from_millis(100));
@@ -2415,81 +2615,8 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         }
         
         // STEP 2: Exchange authorization code for access token using GetToken
-        struct TokenData {
-            done: Arc<Mutex<bool>>,
-            access_token: Arc<Mutex<Option<String>>>,
-            refresh_token: Arc<Mutex<Option<String>>>,
-            expires_in: Arc<Mutex<Option<i32>>>,
-            token_type: Arc<Mutex<Option<c_int>>>,
-        }
-        
-        let token_data = Arc::new(TokenData {
-            done: Arc::new(Mutex::new(false)),
-            access_token: Arc::new(Mutex::new(None)),
-            refresh_token: Arc::new(Mutex::new(None)),
-            expires_in: Arc::new(Mutex::new(None)),
-            token_type: Arc::new(Mutex::new(None)),
-        });
+        let token_data = Arc::new(TokenData::default());
         let token_data_clone = Arc::clone(&token_data);
-        
-        extern "C" fn get_token_callback(_result: *mut DiscordClientResult, access_token: DiscordString, refresh_token: DiscordString, token_type: c_int, expires_in: c_int, _scope: DiscordString, user_data: *mut c_void) {
-            eprintln!("[Rust] 🔥 GetToken callback FIRED!");
-            
-            // Check if GetToken was successful
-            unsafe {
-                if !Discord_ClientResult_Successful(_result) {
-                    eprintln!("[Rust] ❌ GetToken FAILED - Discord returned error!");
-                    let error_code = Discord_ClientResult_ErrorCode(_result);
-                    let mut error_str = DiscordString { ptr: std::ptr::null(), size: 0 };
-                    Discord_ClientResult_Error(_result, &mut error_str);
-                    if !error_str.ptr.is_null() && error_str.size > 0 {
-                        let error_msg = String::from_utf8_lossy(std::slice::from_raw_parts(error_str.ptr, error_str.size));
-                        eprintln!("[Rust] Error code: {}, Message: {}", error_code, error_msg);
-                    } else {
-                        eprintln!("[Rust] Error code: {} (no message)", error_code);
-                    }
-                    let data = &*(user_data as *const Arc<TokenData>);
-                    *data.done.lock().unwrap() = true;
-                    return;
-                }
-            }
-            
-            unsafe {
-                let data = &*(user_data as *const Arc<TokenData>);
-                if !access_token.ptr.is_null() && access_token.size > 0 {
-                    let token_str = String::from_utf8_lossy(std::slice::from_raw_parts(access_token.ptr, access_token.size)).to_string();
-                    eprintln!("[Rust] ✅ Got access token (len={})", token_str.len());
-                    *data.access_token.lock().unwrap() = Some(token_str);
-                } else {
-                    eprintln!("[Rust] ❌ GetToken FAILED: access_token is NULL!");
-                    eprintln!("[Rust] Discord IPC may have failed or code is invalid");
-                }
-                
-                // Capture refresh token for long-term storage
-                if !refresh_token.ptr.is_null() && refresh_token.size > 0 {
-                    let refresh_str = String::from_utf8_lossy(std::slice::from_raw_parts(refresh_token.ptr, refresh_token.size)).to_string();
-                    eprintln!("[Rust] ✅ Got refresh token (len={})", refresh_str.len());
-                    *data.refresh_token.lock().unwrap() = Some(refresh_str);
-                } else {
-                    eprintln!("[Rust] ⚠️  Refresh token is NULL - won't be able to auto-refresh");
-                }
-                
-                // Capture expiration time
-                *data.expires_in.lock().unwrap() = Some(expires_in);
-                eprintln!("[Rust] ✅ Token expires in: {} seconds", expires_in);
-                
-                // Capture token type from Discord
-                *data.token_type.lock().unwrap() = Some(token_type);
-                eprintln!("[Rust] ✅ Token type from Discord: {} (1=Bearer)", token_type);
-                
-                *data.done.lock().unwrap() = true;
-            }
-        }
-        extern "C" fn get_token_free(ptr: *mut c_void) {
-            if !ptr.is_null() {
-                unsafe { let _ = Box::from_raw(ptr as *mut Arc<TokenData>); }
-            }
-        }
         
         let code_cstr = CString::new(auth_code.clone()).unwrap();
         let redirect_cstr = CString::new(redirect_uri.clone()).unwrap();
@@ -2499,7 +2626,7 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         
         eprintln!("[Rust] GetToken parameters:");
         eprintln!("[Rust]   app_id: {}", app_id);
-        eprintln!("[Rust]   code: {} (len={})", auth_code, auth_code.len());
+        eprintln!("[Rust]   code: present");
         eprintln!("[Rust]   redirect_uri: {}", redirect_uri);
         eprintln!("[Rust]   verifier: present={}", !verifier_ds.ptr.is_null());
         
@@ -2541,12 +2668,8 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         
         eprintln!("[Rust] Got OAuth access token (len={}), calling UpdateToken with token_type={}", sdk_access_token.len(), sdk_token_type);
         
-        // Send full OAuth token info to TypeScript for storage - INCLUDE TOKEN TYPE!
-        if let Some(refresh) = &sdk_refresh_token {
-            eprintln!("[Rust] OAuth_TOKEN_FOR_STORAGE: access={},refresh={},expires={},type={}", sdk_access_token, refresh, expires_in, sdk_token_type);
-        } else {
-            eprintln!("[Rust] OAuth_TOKEN_FOR_STORAGE: access={},refresh=NONE,expires={},type={}", sdk_access_token, expires_in, sdk_token_type);
-        }
+        // Hand the sign-in to the extension over the private stdout pipe. Never log it.
+        send_token_event(&sdk_access_token, sdk_refresh_token.as_deref(), expires_in, sdk_token_type);
         
         // STEP 3: UpdateToken with OAuth access token using proper callbacks
         let token_cstr = CString::new(sdk_access_token.clone()).map_err(|_| "Invalid token string")?;
@@ -2618,6 +2741,7 @@ fn init_discord_sdk(token: &str, app_id: u64) -> Result<String, String> {
         
         let client_ptr: usize = Box::into_raw(client) as usize;
         *CLIENT_PTR.lock().unwrap() = client_ptr;
+        register_message_callback(client_ptr as *mut DiscordClient);
         *TOKEN.lock().unwrap() = Some(token_cstr);
         
         // Process callbacks to let status updates come through

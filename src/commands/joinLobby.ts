@@ -98,7 +98,7 @@ async function performLobbyJoin(client: any, context: any, lobbyId: string, secr
             let actualJoinedLobbyId: string | null = null;
             try {
                 console.log(`[JoinLobby] ==================== START JOIN PROCESS ====================`);
-                console.log(`[JoinLobby] Calling Discord SDK CreateOrJoinLobby with secret: ${secret.substring(0, 5)}...`);
+                console.log(`[JoinLobby] Calling Discord SDK CreateOrJoinLobby`);
                 console.log(`[JoinLobby] Expected lobby ID from invite: ${lobbyId}`);
                 
                 actualJoinedLobbyId = await client.createOrJoinLobby(secret);

@@ -145,7 +145,7 @@ function extractLobbyInviteDetails(content: string): { lobbyId: string; secret: 
     if (lobbyIdMatch && secretMatch) {
       const lobbyId = lobbyIdMatch[1];
       const secret = secretMatch[1];
-      console.log(`[Extension] ✅ Extracted lobby invite: ID=${lobbyId}, Secret=${secret.substring(0, 5)}..., Name=${name || 'N/A'}`);
+      console.log(`[Extension] ✅ Extracted lobby invite: ID=${lobbyId}`);
       return { lobbyId, secret, name };
     }
   } catch (error) {
@@ -170,7 +170,7 @@ function handleCodeShareInMessage(
   authorId: string,
   lobbyId?: string
 ): boolean {
-  console.log(`[Extension] handleCodeShareInMessage called: content=${content.substring(0, 50)}..., contains backticks=${content.includes('```')}`);
+  console.log(`[Extension] handleCodeShareInMessage called: contains backticks=${content.includes('```')}`);
   
   if (!content.includes('```')) {
     console.log('[Extension] No code blocks detected (no triple backticks)');
@@ -542,12 +542,7 @@ export async function activate(context: vscode.ExtensionContext) {
             vscode.window.showWarningMessage('No token stored. Please authenticate first.');
             return;
           }
-          // Show first 20 chars of token for debugging
-          const tokenPreview = tokenObj.accessToken.substring(0, 20) + '...';
-          vscode.window.showInformationMessage(`Token exists: ${tokenPreview} (length: ${tokenObj.accessToken.length}, type: ${tokenObj.tokenType})`);
-          console.log('Token length:', tokenObj.accessToken.length);
-          console.log('Token type:', tokenObj.tokenType);
-          console.log('Token starts with:', tokenObj.accessToken.substring(0, 10));
+          vscode.window.showInformationMessage(`Signed in to Discord (token type ${tokenObj.tokenType}).`);
         } catch (error) {
           vscode.window.showErrorMessage('Debug failed: ' + (error as Error).message);
         }
@@ -819,7 +814,7 @@ export async function activate(context: vscode.ExtensionContext) {
           const msgDetails = await sdkAdapter.getMessage(messageId.toString());
           
           if (msgDetails) {
-            console.log(`[Extension] Message from author ${msgDetails.author_id}, channel ${msgDetails.channel_id}, content: ${msgDetails.content.substring(0, 50)}`);
+            console.log(`[Extension] Message from author ${msgDetails.author_id}, channel ${msgDetails.channel_id}`);
             
             // Check if message belongs to current lobby by matching channel_id
             if (currentLobby && currentLobby.id) {
@@ -890,7 +885,7 @@ export async function activate(context: vscode.ExtensionContext) {
             // Ensure authorName is never empty - fallback to authorId if needed
             const displayName = (authorName && authorName !== authorId) ? authorName : authorId;
             
-            console.log(`[Extension] 💬 Received ${messageSource} message from ${authorName} (${authorId}): ${content.substring(0, 100)}`);
+            console.log(`[Extension] 💬 Received ${messageSource} message from ${authorId} (${content.length} characters)`);
             
             // Check if this is a code share message using helper function
             const isCodeShare = handleCodeShareInMessage(content, authorId, currentLobby?.id);
@@ -1164,7 +1159,6 @@ export async function activate(context: vscode.ExtensionContext) {
           if (typeof tokenData === 'string') {
             // Old format - just a token string, store with 90-day expiry
             console.log('   Token length:', tokenData.length);
-            console.log('   Token preview:', tokenData.substring(0, 20) + '...');
             const stored = await authManager.authenticateWithToken(tokenData);
             if (stored) {
               console.log('✅ Token stored successfully');
