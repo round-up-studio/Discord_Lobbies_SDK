@@ -267,7 +267,7 @@ export class DiscordRPCClient {
 
 			const { op, data } = decoded;
 
-			console.log(`[RPC Frame] Op: ${op}, Data:`, JSON.stringify(data).substring(0, 300));
+			console.log(`[RPC Frame] Op: ${op}`);
 
 			// Handle handshake response
 			if (op === OPCODES.HANDSHAKE || op === OPCODES.FRAME) {
@@ -339,7 +339,7 @@ export class DiscordRPCClient {
 				clearTimeout(timeout);
 				this.removeListener(nonce, handler);
 
-				console.log(`📨 RPC Response for ${cmd}:`, JSON.stringify(data).substring(0, 200));
+				console.log(`📨 RPC Response for ${cmd}`);
 
 				if (data.evt === 'ERROR') {
 					reject(new Error(data.data?.message || `RPC error: ${JSON.stringify(data.data)}`));

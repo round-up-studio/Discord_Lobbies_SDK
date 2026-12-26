@@ -14,7 +14,6 @@ export async function connectLobbyVoiceCommand(itemLobbyId?: string) {
   const context = getContext();
   const currentLobby = context?.workspaceState.get<any>('currentLobby');
   console.log('[connectLobbyVoice] currentLobby:', currentLobby?.id, 'title:', currentLobby?.title);
-  console.log('[connectLobbyVoice] currentLobby full object:', JSON.stringify(currentLobby));
   
   // If called from tree item, use that lobbyId directly
   let lobbyId: string | undefined = itemLobbyId || currentLobby?.id;
