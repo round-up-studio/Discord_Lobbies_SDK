@@ -482,7 +482,7 @@ fn handle_command(req: &Request) -> Response {
                             unsafe {
                                 let data = &*(user_data as *mut (Arc<Mutex<Vec<serde_json::Value>>>, Arc<Mutex<bool>>, Arc<Mutex<String>>));
                                 
-                                if span.ptr.is_null() {
+                                if span.ptr.is_null() && span.len > 0 {
                                     eprintln!("[Rust] Span pointer is null");
                                     *data.2.lock().unwrap() = "Null span pointer".to_string();
                                     *data.1.lock().unwrap() = true;
@@ -2496,7 +2496,8 @@ fn init_discord_sdk(token: &str, refresh_token: Option<&str>, app_id: u64) -> Re
             }
             
             let final_status = *CURRENT_STATUS.lock().unwrap();
-            return Err(format!("SDK connection timeout - stuck at status={}", final_status));
+            eprintln!("[Rust] No connection, last status={}", final_status);
+            return Err("Discord did not answer. Make sure the Discord desktop app is running and you are signed in there.".to_string());
         }
 
         eprintln!("[Rust] No stored token, starting full authorization flow");
@@ -2609,7 +2610,7 @@ fn init_discord_sdk(token: &str, refresh_token: Option<&str>, app_id: u64) -> Re
         }
         
         if !*auth_data.done.lock().unwrap() {
-            return Err("Authorization timeout".to_string());
+            return Err("The request was not approved in Discord in time".to_string());
         }
         
         let auth_code = auth_data.code.lock().unwrap().clone().ok_or("The sign-in was not approved in Discord")?;
@@ -2820,7 +2821,8 @@ fn init_discord_sdk(token: &str, refresh_token: Option<&str>, app_id: u64) -> Re
         }
         
         let final_status = *CURRENT_STATUS.lock().unwrap();
-        return Err(format!("SDK connection timeout - stuck at status={}", final_status));
+        eprintln!("[Rust] No connection, last status={}", final_status);
+            return Err("Discord did not answer. Make sure the Discord desktop app is running and you are signed in there.".to_string());
     }
 }
 

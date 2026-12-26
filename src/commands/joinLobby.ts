@@ -27,6 +27,9 @@ export async function joinLobbyCommand(options?: { lobbyId?: string; secret?: st
             { placeHolder: 'What do you want to do?' }
         );
 
+        if (!choice) {
+            return;
+        }
         if (choice === 'Rejoin current lobby') {
             await performLobbyJoin(client, context, currentLobby.id, currentLobby.secret, currentLobby.title);
             return;

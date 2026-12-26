@@ -479,6 +479,8 @@ export class DiscordSDKAdapter extends EventEmitter {
                 lobby_id: lobbyId,
             });
             console.log('[DiscordSDKAdapter] Left lobby:', lobbyId);
+            this.cachedLobbyIds = [];
+            this.lastLobbyFetch = 0;
             
             // Clear the current lobby from workspace state
             this.clearCurrentLobby(lobbyId);
@@ -749,6 +751,8 @@ export class DiscordSDKAdapter extends EventEmitter {
      */
     async disconnect(): Promise<void> {
         try {
+            // Set first, so the helper's exit is not reported as a lost connection
+            this.state = 'DISCONNECTED';
             if (this.subprocess) {
                 await this.subprocess.disconnect();
                 this.subprocess = null;

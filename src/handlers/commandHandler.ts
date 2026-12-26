@@ -61,12 +61,9 @@ export class CommandHandler {
 						await new Promise(resolve => setTimeout(resolve, 2500));
 						
 						// Reload to trigger SDK auth flow
-						await vscode.commands.executeCommand('workbench.action.reloadWindow');
+						// The reload cancels this call, which is not an error
+						vscode.commands.executeCommand('workbench.action.reloadWindow').then(undefined, () => {});
 					});
-					
-					vscode.window.showInformationMessage(
-						'👉 Please approve the authorization request in your Discord desktop app'
-					);
 				} catch (error) {
 					vscode.window.showErrorMessage('Authentication failed: ' + (error as Error).message);
 				}

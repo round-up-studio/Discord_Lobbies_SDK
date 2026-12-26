@@ -63,7 +63,11 @@ export class DiscordClient extends EventEmitter {
 				console.warn('[DiscordClient] Could not read the signed-in user:', (error as Error).message);
 			}
 
-			const guilds = await sdkAdapter.getGuilds();
+			// Lobbies, messages and friends work without the server list
+			const guilds = await sdkAdapter.getGuilds().catch((error: Error) => {
+				console.warn('[DiscordClient] Could not load servers:', error.message);
+				return undefined;
+			});
 			if (guilds) {
 				this.guilds = guilds;
 				console.log(`📊 Loaded ${guilds.length} guilds`);
