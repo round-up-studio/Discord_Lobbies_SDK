@@ -43,8 +43,6 @@ import { SharedCodeProvider } from './views/sharedCodeProvider';
 import { RichPresenceTreeProvider } from './views/richPresenceTreeProvider';
 import { startMessagePoller, stopMessagePoller, cacheLobbyChatMessage } from './services/lobbyMessagePoller';
 import { startDMPoller, stopDMPoller, updateDMPollerFriends } from './services/dmMessagePoller';
-import { startRelayPoller, stopRelayPoller, updateRelayPollerLobbies } from './services/relayMessagePoller';
-import { registerExtension, healthCheck } from './services/relayAPI';
 
 import { DiscordSDKAdapter, sdkAdapter } from './services/discordSDKSubprocess';
 import { isDiscordAppRunning } from './utils/discordAppCheck';
@@ -78,55 +76,8 @@ let lobbiesTreeProvider: LobbiesTreeProvider;
 let lobbyChatTreeProvider: LobbyChatTreeProvider;
 let directMessagesTreeProvider: DirectMessagesTreeProvider;
 
-// Fetch configuration from Vercel backend with timeout
-async function getDiscordConfig(): Promise<{ applicationId: string; clientId: string; redirectUri: string }> {
-  const vercelUrl = process.env.VERCEL_BACKEND ? `${process.env.VERCEL_BACKEND}/config` : '';
-  
-  if (!vercelUrl) {
-    const error = '❌ VERCEL_BACKEND environment variable not set - cannot proceed with OAuth. All configuration must come from Vercel backend.';
-    console.error(error);
-    throw new Error(error);
-  }
-  
-  console.log('🌐 Fetching config from:', vercelUrl);
-  
-  try {
-    // Add 10 second timeout
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-    
-    const response = await fetch(vercelUrl, {
-      method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'VS Code Extension'
-      },
-      signal: controller.signal
-    });
-    
-    clearTimeout(timeoutId);
-    
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-    
-    const config = await response.json() as any;
-    console.log('✅ Config loaded successfully');
-    console.log('   applicationId:', config.applicationId ? '✓' : '✗');
-    console.log('   clientId:', config.clientId ? '✓' : '✗');
-    console.log('   redirectUri:', config.redirectUri ? '✓' : '✗');
-    
-    return {
-      applicationId: config.applicationId,
-      clientId: config.clientId,
-      redirectUri: config.redirectUri,
-    };
-  } catch (error: any) {
-    const msg = error.message || String(error);
-    console.error('❌ Failed to fetch config from Vercel:', msg);
-    throw new Error(`Cannot initialize extension without Vercel backend configuration: ${msg}`);
-  }
-}
+// Public identifiers of the Discord application this extension signs in to. Not secrets.
+const DISCORD_APPLICATION_ID = '1446821879095758960';
 
 /**
  * Helper function to extract lobby invite details from a message
@@ -243,23 +194,6 @@ async function sendDMToFriendDirect(friendId: string, friendName: string, messag
       // Send via SDK to Discord
       await sdkAdapterInstance.sendDM(friendId, message);
       
-      // Also relay via API so receiving device gets it
-      try {
-        const { relayMessage } = await import('./services/relayAPI');
-        const extId = extensionContext?.extension?.id || 'unknown';
-        const currentUser = (vscode.extensions.getExtension(extId) as any)?.exports?.getCurrentUser?.() || {};
-        const userId = currentUser.id || 'unknown';
-        
-        await relayMessage(friendId, {
-          from: userId,
-          content: message,
-          timestamp: Date.now()
-        });
-        console.log('[sendDMToFriend] DM relayed via API');
-      } catch (relayError) {
-        console.warn('[sendDMToFriend] Relay failed (non-critical):', relayError);
-      }
-      
       vscode.window.showInformationMessage(`Message sent to ${friendName}!`);
     });
   } catch (error) {
@@ -309,23 +243,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // SDK path will be read from secrets and passed to Discord Client during initialization
     
-    console.log('⚙️  Loading Discord configuration...');    
-    // Set Vercel backend URL from environment (or will be set via process.env)
-    if (!process.env.VERCEL_BACKEND) {
-      process.env.VERCEL_BACKEND = 'https://express-js-on-vercel-lukas-projects-2b680f8b.vercel.app';
-    }
-        const discordConfig = await getDiscordConfig();
-    
-    // Set environment variables for services that need them
-    process.env.DISCORD_APP_ID = discordConfig.applicationId;
-    process.env.DISCORD_CLIENT_ID = discordConfig.clientId;
-    process.env.REDIRECT_URI = discordConfig.redirectUri;
-
-    try {
-		console.log('✓ Discord OAuth configured - ready to authenticate');
-	} catch (e) {
-		console.error('Failed to initialize config:', e);
-	}
+    process.env.DISCORD_APP_ID = DISCORD_APPLICATION_ID;
 
     // Initialize services
     authManager = new DiscordAuthManager(context);
@@ -1102,7 +1020,7 @@ export async function activate(context: vscode.ExtensionContext) {
         console.log('✓ Connecting to Discord (using stored authentication)...');
       }
       
-      // Get Discord App ID (guaranteed to exist from getDiscordConfig)
+      // Get Discord App ID (set at the start of activate)
       const appId = process.env.DISCORD_APP_ID;
       
       if (!appId) {
@@ -1140,32 +1058,6 @@ export async function activate(context: vscode.ExtensionContext) {
         // Start real-time message event poller
         startMessagePoller();
         console.log('🔔 Real-time message listener started');
-        
-        // Start relay poller for cross-device messages
-        startRelayPoller();
-        console.log('📡 Relay message listener started');
-        
-        // Fetch friends list for tree providers
-        try {
-          const friends = await discordClient!.fetchFriends();
-          if (friends && friends.length > 0) {
-            const friendIds = friends.map((f: any) => f.id);
-            // DM polling disabled - all DM delivery via RelayAPI
-          }
-        } catch (err) {
-          console.warn('Failed to fetch friends:', err);
-        }
-        
-        // Initialize relay API
-        try {
-          const health = await healthCheck();
-          console.log(`🔗 Relay API online: ${health.status}`);
-          const extensionId = context.extension.id;
-          await registerExtension(extensionId);
-          console.log(`✓ Extension registered with relay API (${extensionId})`);
-        } catch (relayError) {
-          console.warn('⚠️  Relay API unavailable (non-critical):', relayError);
-        }
       };
       discordClient.onReady(initializePollers);
 
@@ -1264,7 +1156,6 @@ export async function activate(context: vscode.ExtensionContext) {
             console.error('❌ Discord Client error:', error);
             stopMessagePoller();
             stopDMPoller();
-            stopRelayPoller();
           });
         } else {
           console.log('⚠️ User not authenticated. Run "Discord: Authenticate" command to start using Discord features.');

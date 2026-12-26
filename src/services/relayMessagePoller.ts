@@ -1,3 +1,4 @@
+// NOT USED since 0.0.7: messages go only through Discord. Kept for reference, not part of the build.
 import * as vscode from 'vscode';
 import { getLobbyMessages } from './relayAPI';
 import { getLobbyChatTreeProvider } from '../extension';

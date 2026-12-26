@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 import { DiagnosticsPanel } from './diagnosticsPanel';
+import { sdkAdapter } from '../services/discordSDKSubprocess';
+import { isDiscordAppRunning } from './discordAppCheck';
 
 /**
  * Connection Tester
@@ -19,7 +21,8 @@ export class ConnectionTester {
     async runFullTest(): Promise<{
         success: boolean;
         sdk: boolean;
-        vercel: boolean;
+        discordApp: boolean;
+        connected: boolean;
         results: string[];
     }> {
         const results: string[] = [];
@@ -30,11 +33,15 @@ export class ConnectionTester {
         const sdkOk = await this.testSDKConfiguration();
         results.push(`SDK Configuration: ${sdkOk ? '✅' : '❌'}`);
 
-        // Test 2: Vercel backend connectivity (handles OAuth)
-        const vercelOk = await this.testVercelAPI();
-        results.push(`Vercel Backend: ${vercelOk ? '✅' : '❌'}`);
+        // Test 2: Discord desktop app
+        const appOk = await isDiscordAppRunning();
+        results.push(`Discord app running: ${appOk ? '✅' : '❌'}`);
 
-        const success = sdkOk && vercelOk;
+        // Test 3: signed in and connected through the helper
+        const connected = sdkAdapter.isReady();
+        results.push(`Connected to Discord: ${connected ? '✅' : '❌'}`);
+
+        const success = sdkOk && connected;
 
         this.diagnostics.logInfo(`Test Results: ${success ? 'All tests passed ✅' : 'Some tests failed ❌'}`);
         results.forEach(r => this.diagnostics.logInfo(r));
@@ -43,7 +50,8 @@ export class ConnectionTester {
         return {
             success,
             sdk: sdkOk,
-            vercel: vercelOk,
+            discordApp: appOk,
+            connected,
             results
         };
     }
@@ -80,44 +88,6 @@ export class ConnectionTester {
             return true;
         } catch (e) {
             this.diagnostics.logError('SDK Test', e instanceof Error ? e.message : String(e));
-            return false;
-        }
-    }
-
-    /**
-     * Test Vercel backend connectivity (which handles OAuth)
-     */
-    private async testVercelAPI(): Promise<boolean> {
-        try {
-            const vercelUrl = process.env.VERCEL_BACKEND;
-            
-            if (!vercelUrl) {
-                this.diagnostics.logWarning('Vercel Test', 'VERCEL_BACKEND not configured');
-                return false;
-            }
-
-            const response = await fetch(`${vercelUrl}/config`, {
-                method: 'GET',
-                headers: {
-                    'Accept': 'application/json'
-                }
-            });
-
-            if (response.ok) {
-                const config = await response.json() as any;
-                if (config.applicationId && config.clientId && config.redirectUri) {
-                    this.diagnostics.logInfo('Vercel backend responding with valid Discord config');
-                    return true;
-                } else {
-                    this.diagnostics.logWarning('Vercel Test', 'Vercel config missing required fields');
-                    return false;
-                }
-            } else {
-                this.diagnostics.logWarning('Vercel Test', `Vercel API returned ${response.status}`);
-                return false;
-            }
-        } catch (e) {
-            this.diagnostics.logError('Vercel Test', e instanceof Error ? e.message : String(e));
             return false;
         }
     }

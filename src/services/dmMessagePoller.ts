@@ -32,15 +32,13 @@ export class DMMessagePoller {
 
   /**
    * Start polling for DM messages
-   * NOTE: Currently disabled - Discord SDK getUserMessages returns 0
-   * All DM delivery is via RelayAPI polling instead
+   * NOTE: Not needed - the helper reports new DMs through the same message events as lobby messages
    */
   start() {
     if (this.pollingInterval) {
       return; // Already polling
     }
 
-    // DM polling is disabled - relay API handles all message delivery
   }
 
   /**
@@ -56,12 +54,9 @@ export class DMMessagePoller {
 
   /**
    * Poll for new messages from each friend
-   * NOTE: Discord SDK getUserMessages() returns 0 (doesn't work)
-   * All DM delivery is handled by RelayAPI polling instead
+   * NOTE: Not used, see start()
    */
   private async pollDMs() {
-    // DISABLED: Discord SDK getUserMessages returns 0 messages due to SDK limitation
-    // DM delivery is handled entirely by RelayAPI polling (relayMessagePoller.ts)
     return;
   }
 

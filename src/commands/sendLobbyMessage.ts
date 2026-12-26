@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import { getDiscordClient, getContext, getLobbyChatTreeProvider, handleCodeShare } from '../extension';
 import { sdkAdapter } from '../services/discordSDKSubprocess';
-import { relayMessage, registerLobby } from '../services/relayAPI';
 import { cacheLobbyChatMessage } from '../services/lobbyMessagePoller';
 
 export async function sendLobbyMessageCommand() {
@@ -97,31 +96,7 @@ export async function sendLobbyMessageCommand() {
             title: 'Sending message...',
             cancellable: false
         }, async () => {
-            const currentUser = (getDiscordClient() as any)?.getCurrentUser?.();
-            const userId = currentUser?.id || 'unknown';
-            
             await sdkAdapter.sendLobbyMessage(lobbyId, message);
-            
-            // Register lobby with relay API before sending (ensures lobby is tracked)
-            const extensionId = vscode.extensions.getExtension('lobbies-sdk')?.id || 'unknown';
-            try {
-                await registerLobby(lobbyId, extensionId);
-                console.log('[sendLobbyMessage] Lobby registered with relay API');
-            } catch (registerError) {
-                console.warn('[sendLobbyMessage] Failed to register lobby (continuing anyway):', registerError);
-            }
-            
-            // Relay message to other extensions via API
-            try {
-                await relayMessage(lobbyId, {
-                    from: userId,
-                    content: message,
-                    timestamp: Date.now()
-                });
-                console.log('[sendLobbyMessage] Message relayed via API');
-            } catch (relayError) {
-                console.warn('[sendLobbyMessage] Relay failed (non-critical):', relayError);
-            }
             
             console.log(`[sendLobbyMessage] Message sent, checking for code`);
             

@@ -1,7 +1,5 @@
 import * as vscode from 'vscode';
 import { getDiscordClient, getContext, getRichPresenceManager } from '../extension';
-import { registerLobby } from '../services/relayAPI';
-import { updateRelayPollerLobbies } from '../services/relayMessagePoller';
 import { isDiscordAppRunning } from '../utils/discordAppCheck';
 
 export async function joinLobbyCommand(options?: { lobbyId?: string; secret?: string; name?: string }) {
@@ -175,19 +173,6 @@ async function performLobbyJoin(client: any, context: any, lobbyId: string, secr
                 const currentUser = client.getCurrentUser();
                 if (currentUser) {
                     client.addLobbyMember(lobbyId, currentUser.id, currentUser.username || 'You');
-                }
-                
-                // Register lobby with relay API so we receive messages
-                const extensionId = vscode.extensions.getExtension('lobbies-sdk')?.id || 'unknown';
-                try {
-                    await registerLobby(lobbyId, extensionId);
-                    console.log(`[JoinLobby] Registered lobby ${lobbyId} with relay API`);
-                    
-                    // Tell relay poller to monitor this lobby
-                    updateRelayPollerLobbies([lobbyId]);
-                    console.log(`[JoinLobby] Added lobby ${lobbyId} to relay poller`);
-                } catch (registerError) {
-                    console.warn('[JoinLobby] Failed to register lobby with relay API:', registerError);
                 }
                 
                 // Refresh tree view

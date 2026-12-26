@@ -2,7 +2,6 @@ import * as vscode from 'vscode';
 import { DiscordRPCClient } from '../services/discordRPC';
 import { DiscordClient } from '../gateway/discordClient';
 import { DiscordAuthManager } from '../services/auth';
-import { relayMessage } from '../services/relayAPI';
 
 export class ChatWebviewProvider implements vscode.WebviewViewProvider {
 	public static readonly viewType = 'discord-vscode.chatView';
@@ -163,24 +162,6 @@ export class ChatWebviewProvider implements vscode.WebviewViewProvider {
 	private async _sendMessage(content: string) {
 		if (!content.trim()) {
 			return;
-		}
-		
-		// If we have a selected channel, relay it
-		if (this.selectedChannelId) {
-			try {
-				const currentUser = this.discordClient?.getCurrentUser?.() as any;
-				const userId = currentUser?.id || 'unknown';
-				
-				await relayMessage(this.selectedChannelId, {
-					from: userId,
-					content: content,
-					timestamp: Date.now(),
-					channel_id: this.selectedChannelId
-				});
-				console.log('[ChatWebview] Message relayed via API');
-			} catch (error) {
-				console.warn('[ChatWebview] Relay failed:', error);
-			}
 		}
 		
 		// Channel messaging not available via SDK
