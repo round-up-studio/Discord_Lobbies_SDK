@@ -202,6 +202,15 @@ async function sendDMToFriendDirect(friendId: string, friendName: string, messag
   }
 }
 
+/** Show what went wrong, with a button that reloads the window to try again. */
+function offerReload(message: string) {
+  vscode.window.showErrorMessage(message, 'Try again').then(choice => {
+    if (choice === 'Try again') {
+      vscode.commands.executeCommand('workbench.action.reloadWindow');
+    }
+  });
+}
+
 export async function activate(context: vscode.ExtensionContext) {
   extensionContext = context;
   const diagnostics = DiagnosticsPanel.getInstance();
@@ -226,19 +235,6 @@ export async function activate(context: vscode.ExtensionContext) {
       if (showQuickAccessOnStartup) {
         const quickAccess = new QuickAccessPanel(context);
         await quickAccess.show();
-      }
-    }
-
-    // Set up LD_LIBRARY_PATH for native addon dependencies (Linux)
-    if (process.platform === 'linux') {
-      try {
-        const extensionDir = path.dirname(__dirname);
-        const libPath = path.join(extensionDir, 'native', 'build', 'Release');
-        const currentLdPath = process.env.LD_LIBRARY_PATH || '';
-        process.env.LD_LIBRARY_PATH = libPath + (currentLdPath ? ':' + currentLdPath : '');
-        console.log('📚 Set LD_LIBRARY_PATH for native addon');
-      } catch (e) {
-        console.warn('⚠️  Could not set LD_LIBRARY_PATH');
       }
     }
 
@@ -1065,8 +1061,24 @@ export async function activate(context: vscode.ExtensionContext) {
       
       try {
         // Connect to Discord
-        await discordClient.connect();
+        const client = discordClient;
+        client.onError(() => {
+          stopMessagePoller();
+          stopDMPoller();
+        });
+        if (tokenObj) {
+          await client.connect();
+        } else {
+          await vscode.window.withProgress({
+            location: vscode.ProgressLocation.Notification,
+            title: 'Please approve the request in your Discord desktop app...'
+          }, () => client.connect());
+        }
         console.log('✅ SDK connected');
+        sdkAdapterInstance.on('connection-lost', () => {
+          stopMessagePoller();
+          offerReload('The connection to Discord was lost.');
+        });
         
         // CRITICAL: Set Discord client on all tree providers BEFORE refreshing
         console.log('🔗 Setting Discord client on tree providers...');
@@ -1114,51 +1126,8 @@ export async function activate(context: vscode.ExtensionContext) {
           console.log(`🟡 shouldReopenWizard=false, NOT reopening wizard`);
         }
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        vscode.window.showErrorMessage(`Could not connect to Discord: ${reason}`, 'Try again').then(choice => {
-          if (choice === 'Try again') {
-            vscode.commands.executeCommand('workbench.action.reloadWindow');
-          }
-        });
-
-        // Note: RPC Client is now initialized early (before Discord Client connection)
-        // No need to re-initialize it here
-        
-        // Listen for OAuth token data and store it properly
-        // Handler already registered above before connecting
-        
-        if (discordClient) {
-          // Note: initializePollers already registered in onReady callback above
-          
-          discordClient.onMessage((message: any) => {
-            const authorName = message.author?.username || message.author_username || message.author_id || 'Unknown';
-            console.log(`💬 New message: ${authorName}`);
-          });
-          
-          // Listen for code sharing events
-          if (sharedCodeProvider) {
-            discordClient.on('code-share', (codeShare: any) => {
-              console.log(`📝 Code share from ${codeShare.from}: ${codeShare.language}`);
-              sharedCodeProvider.addSnippet(codeShare.from, codeShare.code, codeShare.language);
-            });
-          }
-          
-          discordClient.onError((error: Error) => {
-            console.error('❌ Discord Client error:', error);
-            stopMessagePoller();
-            stopDMPoller();
-          });
-        } else {
-          console.log('⚠️ User not authenticated. Run "Discord: Authenticate" command to start using Discord features.');
-          vscode.window.showWarningMessage(
-            'Discord not authenticated',
-            'Authenticate'
-          ).then(selection => {
-            if (selection === 'Authenticate') {
-              vscode.commands.executeCommand('discord-vscode.authenticate');
-            }
-          });
-        }
+        await context.secrets.delete('discord-wizard-state');
+        offerReload(`Could not connect to Discord: ${error instanceof Error ? error.message : String(error)}`);
       } // Closes the try-catch block
     } else {
       console.log('⚠️ User not authenticated. Run "Discord: Authenticate" command to start using Discord features.');
@@ -1175,6 +1144,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }
   } catch (error) {
     console.error('Failed to activate Discord VS Code extension:', error);
+    offerReload(`Discord Lobbies SDK could not start: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

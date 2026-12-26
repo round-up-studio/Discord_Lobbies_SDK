@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { SDKValidator } from '../utils/sdkValidator';
 import { DiagnosticsPanel } from '../utils/diagnosticsPanel';
+import { findHelper, findSDKLibrary } from '../services/discordSubprocess';
 
 export class SetupWizard {
     private panel: vscode.WebviewPanel | null = null;
@@ -252,10 +253,6 @@ export class SetupWizard {
                 message: `✅ SDK v${validation.version || 'unknown'} validated and saved`
             });
             
-            // Update Step 5 verification status now that SDK is saved
-            this.diagnostics.logSetupProgress(2, 'Triggering verification update after SDK save');
-            await this.updateVerificationStatus();
-            
             // Auto-advance to next step after SDK is saved
             console.log(`✅ [browseSDK] SDK successfully saved. Auto-advancing to next step...`);
             await new Promise(resolve => setTimeout(resolve, 500)); // Small delay for UI update
@@ -330,26 +327,22 @@ export class SetupWizard {
         // Check SDK validity
         const sdkPath = await this.context.secrets.get('discord-sdk-path');
         let sdkValid = false;
-        let sdkVersion = 'unknown';
-        
-        console.log(`🟡 [updateVerificationStatus] SDK path from secrets: ${sdkPath || 'NOT FOUND'}`);
-        
-        if (sdkPath) {
-            // If SDK path is stored, it means it was validated when saved
-            // No need to re-validate - just mark it as valid
-            console.log(`✅ [updateVerificationStatus] SDK path found and was previously validated: ${sdkPath}`);
+        let sdkVersion = '';
+        let sdkProblem = '';
+        try {
+            findHelper();
+            findSDKLibrary(sdkPath);
             sdkValid = true;
-            sdkVersion = 'configured';
-            this.diagnostics.logSetupProgress(4, `SDK Verification: VALID (previously configured at ${sdkPath})`);
-        } else {
-            console.log('🟡 [updateVerificationStatus] No SDK path found - user must configure it manually');
-            this.diagnostics.logSetupProgress(4, 'SDK not configured - user will need to configure it manually');
+            sdkVersion = sdkPath ? 'your own copy' : 'included with the extension';
+        } catch (error) {
+            sdkProblem = (error as Error).message;
         }
+        this.diagnostics.logSetupProgress(4, sdkValid ? `SDK Verification: VALID (${sdkVersion})` : `SDK Verification: ${sdkProblem}`);
         
         // Check authentication - verify an actual token exists in secrets
-        // Extended timeout for system keyring operations in packaged VSIX (up to 15 seconds)
+        // The system keyring can need a moment
         let authTokenStr: string | undefined;
-        for (let i = 0; i < 150; i++) { // Try for up to 15 seconds (150 * 100ms)
+        for (let i = 0; i < 30; i++) { // Try for up to 3 seconds (30 * 100ms)
             await new Promise(resolve => setTimeout(resolve, 100));
             authTokenStr = await this.context.secrets.get('discord-token');
             if (authTokenStr) {
@@ -394,16 +387,11 @@ export class SetupWizard {
             sdkVersion,
             details: {
                 sdkFound: sdkValid,
+                sdkProblem,
                 authenticated: authenticated
             }
         });
         
-        // Auto-advance to final step when everything is verified
-        if (allValid) {
-            console.log(`✅ [updateVerificationStatus] All checks passed! Auto-advancing to final step...`);
-            await new Promise(resolve => setTimeout(resolve, 500)); // Small delay for UI update
-            await this.nextStep();
-        }
     }
 
     private async findDiscord(): Promise<boolean> {
@@ -850,7 +838,7 @@ export class SetupWizard {
 
             <!-- Step 1: Discord Check -->
             <div class="step">
-                <h2>� Open Discord</h2>
+                <h2>🎮 Open Discord</h2>
                 <p>We need your Discord desktop app running for authentication.</p>
                 <div class="status" id="discord-check-status">
                     <span class="status-icon">⚠️</span>
@@ -867,25 +855,18 @@ export class SetupWizard {
             <!-- Step 2: SDK Configuration -->
             <div class="step">
                 <h2>Discord Social SDK</h2>
-                <p>We need the official Discord Social SDK to enable advanced features.</p>
-                <div class="status">
-                    <span class="status-icon">📥</span>
-                    <span>Download or select your SDK</span>
+                <p>Discord's library comes with this extension, so you can go straight to Next.</p>
+                <div class="status" id="sdk-status">
+                    <span class="status-icon">✅</span>
+                    <span>Nothing to do here</span>
                 </div>
                 <div style="display: grid; gap: 10px; margin-top: 20px;">
-                    <button class="btn-primary" onclick="vscode.postMessage({command: 'browse-sdk'})">
-                        📂 Browse SDK Location
+                    <button class="btn-secondary" onclick="vscode.postMessage({command: 'browse-sdk'})">
+                        📂 Use my own copy instead (optional)
                     </button>
-                    <a href="https://discord.com/developers" style="text-align: center; color: #00ff00; text-decoration: none; padding: 12px; border: 2px solid #00ff00; border-radius: 6px; box-shadow: 0 0 10px rgba(0, 255, 0, 0.3);">
-                        📥 Download Official SDK
-                    </a>
                 </div>
-                <div class="details" style="margin-top: 20px; background: rgba(0, 136, 255, 0.08); border: 1px solid #0088ff;">
-                    <strong>📋 SDK Instructions:</strong><br>
-                    1. Download the Discord Social SDK from the link above<br>
-                    2. Extract/Unpack the ZIP file<br>
-                    3. Click "Browse SDK Location" and select the unpacked folder<br>
-                    The folder should contain: include/, lib/, and bin/ directories
+                <div class="details" style="margin-top: 20px;">
+                    Only for developers who want to test another version: pick the unpacked Discord Social SDK folder. It should contain include/, lib/ and bin/.
                 </div>
             </div>
 
@@ -893,7 +874,7 @@ export class SetupWizard {
             <div class="step">
                 <h2>Discord Authorization</h2>
                 <p>Connect your Discord account to enable features.</p>
-                <div class="status">
+                <div class="status" id="oauth-status">
                     <span class="status-icon">🔗</span>
                     <span>Ready to authorize</span>
                 </div>
@@ -920,8 +901,7 @@ export class SetupWizard {
                     </div>
                 </div>
                 <div class="details" style="margin-top: 20px;">
-                    <strong>🎉 Setup Complete!</strong><br>
-                    Your Discord extension is ready to use. You can now access all Discord commands from the Quick Access panel or command palette.
+                    <span id="verify-result">Checking...</span>
                 </div>
             </div>
         </div>
@@ -1000,6 +980,11 @@ export class SetupWizard {
         let currentStep = ${this.currentStep};
         const totalSteps = 5;
 
+        function setStatus(element, icon, text) {
+            element.querySelector('.status-icon').textContent = icon;
+            element.lastElementChild.textContent = text;
+        }
+
         function updateUI() {
             // Update step indicators with pulsing completed states
             document.querySelectorAll('.step-indicator').forEach((el, idx) => {
@@ -1035,6 +1020,7 @@ export class SetupWizard {
             document.getElementById('btn-prev').disabled = currentStep === 0;
             const nextBtn = document.getElementById('btn-next');
             if (currentStep === totalSteps - 1) {
+                vscode.postMessage({command: 'verify-setup'});
                 // On Step 5 (Verify & Congrats), show Complete button
                 nextBtn.textContent = '✅ Complete';
                 nextBtn.disabled = false;
@@ -1060,27 +1046,31 @@ export class SetupWizard {
                 case 'verify-complete':
                     // Update SDK verification status
                     const sdkEl = document.getElementById('verify-sdk');
-                    if (message.success && message.details.sdkFound) {
-                        sdkEl.innerHTML = '<span class="status-icon">✅</span><span>SDK Valid (v' + (message.sdkVersion || 'unknown') + ')</span>';
+                    if (message.details.sdkFound) {
+                        setStatus(sdkEl, '✅', 'Discord library found (' + message.sdkVersion + ')');
                     } else {
-                        sdkEl.innerHTML = '<span class="status-icon">⚠️</span><span>SDK Not Found - Please go back and configure</span>';
+                        setStatus(sdkEl, '⚠️', message.details.sdkProblem);
                     }
                     
                     // Update Auth verification status
                     const authEl = document.getElementById('verify-auth');
-                    if (message.success && message.details.authenticated) {
-                        authEl.innerHTML = '<span class="status-icon">✅</span><span>Authentication Passed</span>';
+                    if (message.details.authenticated) {
+                        setStatus(authEl, '✅', 'Signed in to Discord');
                     } else {
-                        authEl.innerHTML = '<span class="status-icon">⚠️</span><span>Not Authenticated - Please go back and authorize</span>';
+                        setStatus(authEl, '⚠️', 'Not signed in - go back one step and connect your account');
                     }
+                    document.getElementById('verify-result').textContent = message.success
+                        ? '🎉 Setup complete! You can now use all Discord commands from the Quick Access panel or the Command Palette.'
+                        : 'Setup is not finished yet. See the marked item above.';
+                    break;
+                case 'sdk-selected':
+                    setStatus(document.getElementById('sdk-status'), message.valid ? '✅' : '⚠️', message.message);
+                    break;
+                case 'oauth-status':
+                    setStatus(document.getElementById('oauth-status'), message.error ? '⚠️' : '🔗', message.error || message.status);
                     break;
                 case 'discord-status':
-                    const statusEl = document.getElementById('discord-status');
-                    if (message.found) {
-                        statusEl.innerHTML = '<span class="status-icon">✅</span><span>' + message.path + '</span>';
-                    } else {
-                        statusEl.innerHTML = '<span class="status-icon">⚠️</span><span>' + message.path + '</span>';
-                    }
+                    setStatus(document.getElementById('discord-check-status'), message.status === 'found' ? '✅' : message.status === 'checking' ? '⏳' : '⚠️', message.message);
                     break;
             }
         });

@@ -48,6 +48,12 @@ fn find_discord_sdk_lib_path(parent_dir: &std::path::Path) -> Option<PathBuf> {
         }
     }
     
+    // Priority 4: the library that is kept in this repository
+    let bundled = parent_dir.join("native/build/Release");
+    if bundled.exists() {
+        return Some(bundled);
+    }
+
     None
 }
 
@@ -107,50 +113,11 @@ fn main() {
         std::process::exit(1);
     });
 
-    // Platform-specific SDK linking
-    #[cfg(target_os = "linux")]
-    {
-        if !sdk_path.exists() {
-            panic!(
-                "Discord Social SDK lib/release not found at: {:?}",
-                sdk_path
-            );
-        }
-
-        // Link against the Discord Social SDK library
-        println!("cargo:rustc-link-search=native={}", sdk_path.display());
-        println!("cargo:rustc-link-lib=dylib=discord_partner_sdk");
+    // Link against the Discord Social SDK library of the platform we build for, not the one we build on
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    println!("cargo:rustc-link-search=native={}", sdk_path.display());
+    println!("cargo:rustc-link-lib=dylib=discord_partner_sdk");
+    if target_os != "windows" {
         println!("cargo:rustc-link-lib=dylib=stdc++");
-        println!("cargo:warning=Using Discord SDK from: {}", sdk_path.display());
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        if !sdk_path.exists() {
-            panic!(
-                "Discord Social SDK lib/release not found at: {:?}",
-                sdk_path
-            );
-        }
-
-        // Link against the Discord Social SDK library on Windows
-        println!("cargo:rustc-link-search=native={}", sdk_path.display());
-        println!("cargo:rustc-link-lib=dylib=discord_partner_sdk");
-        println!("cargo:warning=Using Discord SDK from: {}", sdk_path.display());
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        if !sdk_path.exists() {
-            panic!(
-                "Discord Social SDK lib/release not found at: {:?}",
-                sdk_path
-            );
-        }
-
-        println!("cargo:rustc-link-search=native={}", sdk_path.display());
-        println!("cargo:rustc-link-lib=dylib=discord_partner_sdk");
-        println!("cargo:rustc-link-lib=dylib=stdc++");
-        println!("cargo:warning=Using Discord SDK from: {}", sdk_path.display());
     }
 }

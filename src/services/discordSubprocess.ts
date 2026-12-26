@@ -23,6 +23,72 @@ interface DiscordResponse {
     error?: string;
 }
 
+/** Rust target folders that can hold a helper for this computer, in order of preference. */
+const HELPER_TARGETS: Record<string, string[]> = {
+    'linux-x64': ['release', 'x86_64-unknown-linux-gnu/release'],
+    'linux-arm64': ['aarch64-unknown-linux-gnu/release'],
+    'win32-x64': ['release', 'x86_64-pc-windows-msvc/release'],
+    'win32-arm64': ['aarch64-pc-windows-msvc/release', 'release'],
+    'darwin-x64': ['x86_64-apple-darwin/release'],
+    'darwin-arm64': ['aarch64-apple-darwin/release'],
+};
+
+const SDK_LIBRARY = process.platform === 'win32' ? 'discord_partner_sdk.dll'
+    : process.platform === 'darwin' ? 'libdiscord_partner_sdk.dylib'
+    : 'libdiscord_partner_sdk.so';
+
+/** Extension folder: the closest parent folder that holds rust-native. */
+function extensionRoot(): string {
+    let dir = __dirname;
+    while (!fs.existsSync(path.join(dir, 'rust-native'))) {
+        const parent = path.dirname(dir);
+        if (parent === dir) {
+            throw new Error('The extension files are incomplete. Please install the extension again.');
+        }
+        dir = parent;
+    }
+    return dir;
+}
+
+/** Find the helper program for this computer, or explain why there is none. */
+export function findHelper(): string {
+    const platform = `${process.platform}-${process.arch}`;
+    const name = process.platform === 'win32' ? 'lobbies-sdk.exe' : 'lobbies-sdk';
+    const target = path.join(extensionRoot(), 'rust-native', 'target');
+    const found = (HELPER_TARGETS[platform] || [])
+        .map(folder => path.join(target, folder, name))
+        .find(file => fs.existsSync(file));
+    if (!found) {
+        throw new Error(`This extension does not support this computer yet (${platform}). It runs on 64-bit Windows and 64-bit Linux.`);
+    }
+    return found;
+}
+
+/**
+ * Find the folder with Discord's library: a folder chosen by the user, DISCORD_SDK_PATH, the copy that
+ * comes with the extension, or an unpacked SDK next to it.
+ */
+export function findSDKLibrary(chosenPath?: string | null): string {
+    const root = extensionRoot();
+    const inside = process.platform === 'win32' ? ['bin/release', 'lib/release'] : ['lib/release'];
+    const candidates: string[] = [];
+    for (const dir of [chosenPath, process.env.DISCORD_SDK_PATH]) {
+        if (dir) {
+            candidates.push(dir, ...inside.map(sub => path.join(dir, sub)), ...inside.map(sub => path.join(dir, 'discord_social_sdk', sub)));
+        }
+    }
+    candidates.push(path.join(root, 'native', 'build', 'Release'));
+    const unpacked = fs.readdirSync(root).filter(entry => entry.startsWith('DiscordSocialSdk-')).sort().reverse();
+    for (const dir of unpacked) {
+        candidates.push(...inside.map(sub => path.join(root, dir, 'discord_social_sdk', sub)), ...inside.map(sub => path.join(root, dir, sub)));
+    }
+    const found = candidates.find(dir => fs.existsSync(path.join(dir, SDK_LIBRARY)));
+    if (!found) {
+        throw new Error(`Discord's library (${SDK_LIBRARY}) was not found. Please install the extension again.`);
+    }
+    return found;
+}
+
 /**
  * Last line of defence: the helper must never print sign-in data, but anything that looks like it is
  * masked before a line can reach a log.
@@ -37,288 +103,20 @@ export class DiscordSubprocess extends EventEmitter {
     private process: ChildProcess | null = null;
     private requestId = 0;
     private pendingRequests = new Map<number, (resp: DiscordResponse) => void>();
-    private binaryPath: string;
     private sdkPath: string | null;
 
     constructor(sdkPath?: string) {
         super();
         this.sdkPath = sdkPath || null;
-        this.binaryPath = this.findBinary();
     }
 
-    /**
-     * Find the Rust binary by searching upward for rust-native folder
-     * Works from any directory structure on any OS and architecture
-     */
-    private findBinary(): string {
-        const isWindows = process.platform === 'win32';
-        const binaryName = isWindows ? 'lobbies-sdk.exe' : 'lobbies-sdk';
-        
-        console.log(`[DiscordSubprocess] 🔍 Searching for Rust binary (${binaryName})...`);
-        console.log(`[DiscordSubprocess] __dirname = ${__dirname}`);
-        console.log(`[DiscordSubprocess] Platform: ${process.platform}, Arch: ${process.arch}`);
-        
-        // Search upward from current directory to find rust-native
-        let currentDir = __dirname;
-        const maxDepth = 15; // Prevent infinite loops
-        const possiblePaths: string[] = [];
-        
-        for (let i = 0; i < maxDepth; i++) {
-            const rustNativeDir = path.join(currentDir, 'rust-native');
-            
-            // For Windows: check both native and cross-compilation targets
-            if (isWindows) {
-                // First try native builds (target/release)
-                const winReleaseBinary = path.join(rustNativeDir, 'target/release', binaryName);
-                const winDebugBinary = path.join(rustNativeDir, 'target/debug', binaryName);
-                possiblePaths.push(winReleaseBinary);
-                possiblePaths.push(winDebugBinary);
-                
-                // Then try x86_64-pc-windows-msvc (cross-compile from Linux/Mac for Windows)
-                const x86_64ReleaseBinary = path.join(rustNativeDir, 'target/x86_64-pc-windows-msvc/release', binaryName);
-                const x86_64DebugBinary = path.join(rustNativeDir, 'target/x86_64-pc-windows-msvc/debug', binaryName);
-                possiblePaths.push(x86_64ReleaseBinary);
-                possiblePaths.push(x86_64DebugBinary);
-                
-                // Try aarch64-pc-windows-msvc for ARM64 Windows
-                const arm64ReleaseBinary = path.join(rustNativeDir, 'target/aarch64-pc-windows-msvc/release', binaryName);
-                const arm64DebugBinary = path.join(rustNativeDir, 'target/aarch64-pc-windows-msvc/debug', binaryName);
-                possiblePaths.push(arm64ReleaseBinary);
-                possiblePaths.push(arm64DebugBinary);
-                
-                console.log(`[DiscordSubprocess] Checking level ${i} (Windows target paths)...`);
-                
-                // Check all Windows paths
-                for (const binPath of [winReleaseBinary, winDebugBinary, x86_64ReleaseBinary, x86_64DebugBinary, arm64ReleaseBinary, arm64DebugBinary]) {
-                    if (fs.existsSync(binPath)) {
-                        console.log(`[DiscordSubprocess] ✅ Found binary at: ${binPath}`);
-                        return binPath;
-                    }
-                }
-            } else {
-                // For Linux/macOS: check standard targets and cross-compilation targets
-                const releaseBinary = path.join(rustNativeDir, 'target/release', binaryName);
-                const debugBinary = path.join(rustNativeDir, 'target/debug', binaryName);
-                
-                possiblePaths.push(releaseBinary);
-                possiblePaths.push(debugBinary);
-                
-                console.log(`[DiscordSubprocess] Checking level ${i} (Unix/macOS target paths)...`);
-                
-                if (fs.existsSync(releaseBinary)) {
-                    console.log(`[DiscordSubprocess] ✅ Found binary at: ${releaseBinary}`);
-                    return releaseBinary;
-                }
-                
-                if (fs.existsSync(debugBinary)) {
-                    console.log(`[DiscordSubprocess] ✅ Found binary at: ${debugBinary}`);
-                    return debugBinary;
-                }
-                
-                // For macOS: also check cross-compilation targets (built from Linux/Windows)
-                if (process.platform === 'darwin') {
-                    const arch = process.arch;
-                    const x86_64_apple_releaseBinary = path.join(rustNativeDir, 'target/x86_64-apple-darwin/release', binaryName);
-                    const aarch64_apple_releaseBinary = path.join(rustNativeDir, 'target/aarch64-apple-darwin/release', binaryName);
-                    
-                    const macOSBinaries = arch === 'arm64' 
-                        ? [aarch64_apple_releaseBinary, x86_64_apple_releaseBinary]
-                        : [x86_64_apple_releaseBinary, aarch64_apple_releaseBinary];
-                    
-                    possiblePaths.push(...macOSBinaries);
-                    
-                    for (const binPath of macOSBinaries) {
-                        if (fs.existsSync(binPath)) {
-                            console.log(`[DiscordSubprocess] ✅ Found macOS binary at: ${binPath}`);
-                            return binPath;
-                        }
-                    }
-                }
-                
-                // For Linux: also check cross-compilation targets (ARM64)
-                if (process.platform === 'linux') {
-                    const aarch64_gnu_releaseBinary = path.join(rustNativeDir, 'target/aarch64-unknown-linux-gnu/release', binaryName);
-                    possiblePaths.push(aarch64_gnu_releaseBinary);
-                    
-                    if (fs.existsSync(aarch64_gnu_releaseBinary)) {
-                        console.log(`[DiscordSubprocess] ✅ Found Linux ARM64 binary at: ${aarch64_gnu_releaseBinary}`);
-                        return aarch64_gnu_releaseBinary;
-                    }
-                }
-            }
-            
-            // Move up one directory
-            const parentDir = path.dirname(currentDir);
-            if (parentDir === currentDir) {
-                // Reached filesystem root
-                console.log(`[DiscordSubprocess] Reached filesystem root`);
-                break;
-            }
-            currentDir = parentDir;
+    /** Answer every waiting command, so nothing hangs when the helper is gone. */
+    private failPending(reason: string): void {
+        const waiting = [...this.pendingRequests.entries()];
+        this.pendingRequests.clear();
+        for (const [id, callback] of waiting) {
+            callback({ id, success: false, error: reason });
         }
-
-        // Add platform-specific system paths as fallback
-        if (!isWindows) {
-            // Linux/macOS system paths
-            possiblePaths.push(path.join('/usr/local/bin', binaryName));
-            possiblePaths.push(path.join('/usr/bin', binaryName));
-        }
-
-        console.error(`[DiscordSubprocess] ❌ Binary not found!`);
-        console.error(`[DiscordSubprocess] Checked paths:`);
-        possiblePaths.forEach(p => console.error(`  - ${p}`));
-        throw new Error(
-            `Discord subprocess binary not found (${binaryName}). ` +
-            `Ensure rust-native is built with 'cd rust-native && cargo build --release'`
-        );
-    }
-
-    /**
-     * Find the Discord SDK library path (supports passed-in path, environment variable and multiple locations)
-     */
-    private findSDKPath(): string | null {
-        // Priority 1: Passed-in SDK path from VS Code secrets
-        if (this.sdkPath) {
-            const resolvedPath = this.resolveSdkLibPath(this.sdkPath);
-            if (resolvedPath) {
-                console.log(`[DiscordSubprocess] Found SDK from stored path: ${this.sdkPath}`);
-                return resolvedPath;
-            }
-            console.warn(`[DiscordSubprocess] Stored SDK path not valid: ${this.sdkPath}`);
-        }
-        
-        // Priority 2: Environment variable (for backward compatibility)
-        if (process.env.DISCORD_SDK_PATH) {
-            const envPath = process.env.DISCORD_SDK_PATH;
-            const resolvedPath = this.resolveSdkLibPath(envPath);
-            if (resolvedPath) {
-                console.log(`[DiscordSubprocess] Found SDK via DISCORD_SDK_PATH: ${envPath}`);
-                return resolvedPath;
-            }
-            console.warn(`[DiscordSubprocess] DISCORD_SDK_PATH set but not valid: ${envPath}`);
-        }
-        
-        const binaryDir = path.dirname(this.binaryPath);
-        
-        // Priority 2: Search upward from binary directory
-        let currentDir = binaryDir;
-        const maxDepth = 10; // Limit search to avoid infinite loops
-        
-        for (let i = 0; i < maxDepth; i++) {
-            // Determine the correct SDK path based on OS and architecture
-            let libSubPath = '';
-            
-            if (process.platform === 'win32') {
-                // Windows: check architecture (x64, arm64, etc)
-                libSubPath = `bin/release`;
-                if (process.arch === 'arm64') {
-                    // Try arm64 variant first if available
-                    const sdkDirs = this.findDiscordSdkDirectories(currentDir);
-                    for (const sdkDir of sdkDirs) {
-                        const arm64Path = path.join(sdkDir, `discord_social_sdk/bin/release/arm64`);
-                        if (fs.existsSync(arm64Path)) {
-                            console.log(`[DiscordSubprocess] Found SDK at: ${arm64Path}`);
-                            return arm64Path;
-                        }
-                    }
-                }
-                libSubPath = 'bin/release';
-            } else {
-                // Linux/macOS uses lib/release
-                libSubPath = 'lib/release';
-            }
-            
-            // Try to find any DiscordSocialSdk-* folder
-            const sdkDirs = this.findDiscordSdkDirectories(currentDir);
-            for (const sdkDir of sdkDirs) {
-                const possibleSdkPath = path.join(sdkDir, `discord_social_sdk/${libSubPath}`);
-                if (fs.existsSync(possibleSdkPath)) {
-                    console.log(`[DiscordSubprocess] Found SDK at: ${possibleSdkPath}`);
-                    return possibleSdkPath;
-                }
-                // Also try the direct path (for extracted zip structure)
-                const directPath = path.join(sdkDir, libSubPath);
-                if (fs.existsSync(directPath)) {
-                    console.log(`[DiscordSubprocess] Found SDK at: ${directPath}`);
-                    return directPath;
-                }
-            }
-            
-            const parentDir = path.dirname(currentDir);
-            if (parentDir === currentDir) {
-                // Reached filesystem root
-                break;
-            }
-            currentDir = parentDir;
-        }
-        
-        console.warn(`[DiscordSubprocess] SDK path not found`);
-        console.warn(`[DiscordSubprocess] To specify SDK path, set DISCORD_SDK_PATH environment variable`);
-        return null;
-    }
-
-    /**
-     * Resolve SDK lib path from a given directory
-     */
-    private resolveSdkLibPath(dirPath: string): string | null {
-        if (!fs.existsSync(dirPath)) {
-            return null;
-        }
-
-        let libSubPath = '';
-        if (process.platform === 'win32') {
-            libSubPath = `bin/release`;
-        } else {
-            libSubPath = `lib/release`;
-        }
-
-        // Check if this is already a valid SDK directory
-        const directPath = path.join(dirPath, libSubPath);
-        if (fs.existsSync(directPath)) {
-            return directPath;
-        }
-
-        // Check if it contains discord_social_sdk subdirectory
-        const sdkPath = path.join(dirPath, 'discord_social_sdk', libSubPath);
-        if (fs.existsSync(sdkPath)) {
-            return sdkPath;
-        }
-
-        return null;
-    }
-
-
-    /**
-     * Find all Discord SDK directories (any version)
-     * Searches for directories matching pattern: DiscordSocialSdk-*
-     */
-    private findDiscordSdkDirectories(searchDir: string): string[] {
-        const sdkDirs: string[] = [];
-        try {
-            const entries = fs.readdirSync(searchDir, { withFileTypes: true });
-            for (const entry of entries) {
-                if (entry.isDirectory() && entry.name.startsWith('DiscordSocialSdk-')) {
-                    sdkDirs.push(path.join(searchDir, entry.name));
-                }
-            }
-            // Sort by version (descending) to prefer newer versions
-            sdkDirs.sort((a, b) => {
-                const aVersion = this.extractVersion(a);
-                const bVersion = this.extractVersion(b);
-                return bVersion.localeCompare(aVersion);
-            });
-        } catch (e) {
-            // Directory doesn't exist or can't be read
-        }
-        return sdkDirs;
-    }
-
-    /**
-     * Extract version number from SDK directory name
-     */
-    private extractVersion(dirPath: string): string {
-        const match = dirPath.match(/DiscordSocialSdk-([\d.]+)/);
-        return match ? match[1] : '0.0.0';
     }
 
     /**
@@ -344,34 +142,41 @@ export class DiscordSubprocess extends EventEmitter {
                 console.warn('[DiscordSubprocess] Error killing process:', e);
             }
             this.process = null;
-            this.pendingRequests.clear();
+            this.failPending('The Discord helper was restarted');
         }
 
         return new Promise((resolve, reject) => {
             try {
-                console.log(`[DiscordSubprocess] Starting: ${this.binaryPath}`);
+                const binaryPath = findHelper();
+                console.log(`[DiscordSubprocess] Starting: ${binaryPath}`);
+                if (process.platform !== 'win32') {
+                    // Unpacking an extension can lose the "may be run" permission
+                    try {
+                        fs.accessSync(binaryPath, fs.constants.X_OK);
+                    } catch {
+                        fs.chmodSync(binaryPath, 0o755);
+                    }
+                }
 
                 // Set up environment with Discord SDK library path
                 const env = { ...process.env };
                 
-                const discordSdkLib = this.findSDKPath();
-                
-                if (discordSdkLib) {
-                    if (process.platform === 'linux') {
-                        env.LD_LIBRARY_PATH = `${discordSdkLib}:${env.LD_LIBRARY_PATH || ''}`;
-                        console.log('[DiscordSubprocess] Linux LD_LIBRARY_PATH updated');
-                    } else if (process.platform === 'win32') {
-                        env.PATH = `${discordSdkLib};${env.PATH || ''}`;
-                        console.log('[DiscordSubprocess] Windows PATH updated');
-                    }
-                } else {
-                    console.warn('[DiscordSubprocess] Could not locate SDK - subprocess may fail if SDK is not in system PATH');
+                const discordSdkLib = findSDKLibrary(this.sdkPath);
+                if (process.platform === 'linux') {
+                    env.LD_LIBRARY_PATH = `${discordSdkLib}:${env.LD_LIBRARY_PATH || ''}`;
+                } else if (process.platform === 'win32') {
+                    // The environment can hold this as "Path"; setting a second "PATH" would lose the first
+                    const key = Object.keys(env).find(name => name.toUpperCase() === 'PATH') || 'PATH';
+                    env[key] = `${discordSdkLib};${env[key] || ''}`;
+                } else if (process.platform === 'darwin') {
+                    env.DYLD_LIBRARY_PATH = `${discordSdkLib}:${env.DYLD_LIBRARY_PATH || ''}`;
                 }
 
-                this.process = spawn(this.binaryPath, [], {
+                const child = spawn(binaryPath, [], {
                     stdio: ['pipe', 'pipe', 'pipe'],
                     env: env,
                 });
+                this.process = child;
                 
                 // Prevent stdin from closing prematurely
                 this.process.stdin!.on('error', (err) => {
@@ -425,33 +230,34 @@ export class DiscordSubprocess extends EventEmitter {
                 });
 
                 // Handle exit
-                this.process.on('exit', (code: number | null, signal: string | null) => {
+                child.on('exit', (code: number | null, signal: string | null) => {
                     console.warn(`[DiscordSubprocess] Exited with code: ${code}, signal: ${signal}`);
-                    if (code !== 0 && code !== null) {
-                        if (recentStderr) {
-                            console.error('[DiscordSubprocess] Last helper output:', recentStderr);
-                        }
-                        // Log hex code for Windows error codes
-                        if (code > 0) {
-                            const hexCode = '0x' + code.toString(16).toUpperCase().padStart(8, '0');
-                            console.error(`[DiscordSubprocess] Exit code ${code} (${hexCode})`);
-                        }
+                    if (code && recentStderr) {
+                        console.error('[DiscordSubprocess] Last helper output:', recentStderr);
                     }
-                    this.process = null;
-                    this.emit('exit', code);
+                    const hex = code && code > 255 ? ` (0x${code.toString(16).toUpperCase()})` : '';
+                    const reason = `The Discord helper stopped${code ? `, code ${code}${hex}` : ''}.`;
+                    if (this.process === child) {
+                        this.process = null;
+                        this.failPending(reason);
+                        this.emit('exit', code);
+                    }
+                    clearTimeout(started);
+                    reject(new Error(reason)); // no effect once start() has finished
                 });
 
                 // Handle error
-                this.process.on('error', (err: Error) => {
+                child.on('error', (err: Error) => {
                     console.error('[DiscordSubprocess] Error:', err);
+                    clearTimeout(started);
                     reject(err);
                 });
 
-                // Give it a moment to start
-                setTimeout(() => {
+                // A missing library or a wrong build ends the helper at once; if it is still there, it runs
+                const started = setTimeout(() => {
                     console.log('[DiscordSubprocess] Started successfully');
                     resolve();
-                }, 100);
+                }, 400);
             } catch (error) {
                 reject(error);
             }
@@ -690,7 +496,7 @@ export class DiscordSubprocess extends EventEmitter {
             console.warn('[DiscordSubprocess] Error during disconnect:', error);
         }
         this.process = null;
-        this.pendingRequests.clear();
+        this.failPending('Disconnected from Discord');
     }
 }
 

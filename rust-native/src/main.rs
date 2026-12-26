@@ -2009,6 +2009,10 @@ fn handle_command(req: &Request) -> Response {
             }
         }
         "get_message_events" => {
+            // Polled while idle, so this is where Discord gets to deliver new messages
+            if CLIENT_PTR.lock().map(|guard| *guard != 0).unwrap_or(false) {
+                unsafe { Discord_RunCallbacks(); }
+            }
             // Retrieve and clear pending message events (silent polling)
             let mut events = Vec::new();
             if let Ok(mut msg_events) = MESSAGE_EVENTS.lock() {
@@ -2608,7 +2612,7 @@ fn init_discord_sdk(token: &str, refresh_token: Option<&str>, app_id: u64) -> Re
             return Err("Authorization timeout".to_string());
         }
         
-        let auth_code = auth_data.code.lock().unwrap().clone().ok_or("No authorization code received")?;
+        let auth_code = auth_data.code.lock().unwrap().clone().ok_or("The sign-in was not approved in Discord")?;
         let redirect_uri = auth_data.redirect.lock().unwrap().clone().unwrap_or_else(|| "http://127.0.0.1/callback".to_string());
         
         // Get verifier string

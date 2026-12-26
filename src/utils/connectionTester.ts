@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { DiagnosticsPanel } from './diagnosticsPanel';
 import { sdkAdapter } from '../services/discordSDKSubprocess';
+import { findHelper, findSDKLibrary } from '../services/discordSubprocess';
 import { isDiscordAppRunning } from './discordAppCheck';
 
 /**
@@ -61,30 +62,9 @@ export class ConnectionTester {
      */
     private async testSDKConfiguration(): Promise<boolean> {
         try {
-            // Read from secrets (same as wizard/extension) instead of env var
-            const sdkPath = await this.context.secrets.get('discord-sdk-path');
-            
-            if (!sdkPath) {
-                this.diagnostics.logWarning('SDK Test', 'SDK path not configured in extension settings');
-                return false;
-            }
-
-            const { existsSync } = require('fs');
-            if (!existsSync(sdkPath)) {
-                this.diagnostics.logWarning('SDK Test', `SDK path does not exist: ${sdkPath}`);
-                return false;
-            }
-
-            const requiredDirs = ['include', 'lib', 'bin'];
-            for (const dir of requiredDirs) {
-                const dirPath = `${sdkPath}/${dir}`;
-                if (!existsSync(dirPath)) {
-                    this.diagnostics.logWarning('SDK Test', `Missing directory: ${dir}`);
-                    return false;
-                }
-            }
-
-            this.diagnostics.logInfo(`SDK configured correctly at: ${sdkPath}`);
+            const chosenPath = await this.context.secrets.get('discord-sdk-path');
+            this.diagnostics.logInfo(`Helper: ${findHelper()}`);
+            this.diagnostics.logInfo(`Discord library: ${findSDKLibrary(chosenPath)}`);
             return true;
         } catch (e) {
             this.diagnostics.logError('SDK Test', e instanceof Error ? e.message : String(e));

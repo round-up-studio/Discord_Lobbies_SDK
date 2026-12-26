@@ -151,6 +151,16 @@ export class DiscordSDKAdapter extends EventEmitter {
                     this.emit('token-received', token);
                 });
                 
+                const started = this.subprocess;
+                started.on('exit', () => {
+                    if (this.subprocess === started && this.state === 'READY') {
+                        this.subprocess = null;
+                        this.state = 'DISCONNECTED';
+                        this.emit('state-change', 'DISCONNECTED');
+                        this.emit('connection-lost');
+                    }
+                });
+
                 await this.subprocess.start();
             }
 
