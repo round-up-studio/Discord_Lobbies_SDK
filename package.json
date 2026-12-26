@@ -2,7 +2,7 @@
   "name": "lobbies-sdk",
   "displayName": "Discord Lobbies SDK",
   "description": "Lobbies SDK integration in VS Code with messaging and voice",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "publisher": "Lukodiablo0986",
   "icon": "media/logo.png",
   "author": {
@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/lukodiablo/discord-extension.git"
+    "url": "https://github.com/round-up-studio/Discord_Lobbies_SDK.git"
   },
   "engines": {
     "vscode": "^1.80.0"
@@ -278,21 +278,6 @@
     "configuration": {
       "title": "Discord Lobbies SDK",
       "properties": {
-        "discord-vscode.clientId": {
-          "type": "string",
-          "default": "",
-          "description": "Discord OAuth Client ID"
-        },
-        "discord-vscode.clientSecret": {
-          "type": "string",
-          "default": "",
-          "description": "Discord OAuth Client Secret"
-        },
-        "discord-vscode.autoJoinVoice": {
-          "type": "boolean",
-          "default": false,
-          "description": "Automatically join voice channel on startup"
-        },
         "discord.richPresence.enabled": {
           "type": "boolean",
           "default": false,
@@ -310,7 +295,7 @@
         },
         "discord.richPresence.showLanguage": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Show programming language icon (generic, safe to share)"
         },
         "discord.richPresence.showProject": {
@@ -320,12 +305,12 @@
         },
         "discord.richPresence.showLobby": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Show Discord lobby status when in one (collaborative)"
         },
         "discord.richPresence.showVoiceChannel": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "description": "Show voice channel status when connected"
         },
         "discord.richPresence.idleTimeout": {

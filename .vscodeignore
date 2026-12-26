@@ -2,8 +2,8 @@
 # What TO INCLUDE in VSIX:
 # - dist/extension.js (minified TypeScript bundle)
 # - dist/extension.js.map (source map)
-# - native/build/Release/discord_social_sdk.node (OUR C++ addon - REQUIRED)
-# - rust-native/target/release/lobbies-sdk (OUR Rust subprocess - REQUIRED)
+# - rust-native/target/release/lobbies-sdk and lobbies-sdk.exe (our helper)
+# - native/build/Release/libdiscord_partner_sdk.so and discord_partner_sdk.dll (Discord's library)
 # - README.md, LICENSE, package.json (metadata)
 # - media/* (logos/icons)
 # ============================================================================
@@ -30,7 +30,8 @@ native/build/build/
 native/build/obj.target/
 native/build/.node-gyp/
 native/build/node_gyp_bins/
-native/build/Release/libdiscord_partner_sdk.so
+native/build/Release/discord_social_sdk.*
+native/build/Release/nothing.lib
 native/build/Release/node_modules/
 native/build/Release/.deps/
 native/build/Release/obj.target/
@@ -45,6 +46,8 @@ rust-native/package.json
 rust-native/README.md
 rust-native/test_*.sh
 rust-native/target/debug/
+rust-native/target/release/discord_social_sdk_rust.dll
+rust-native/target/x86_64-pc-windows-msvc/
 rust-native/target/release/build/
 rust-native/target/release/deps/
 rust-native/target/release/examples/
@@ -161,3 +164,10 @@ enhance.txt
 auto.sh
 enhance.txt
 
+
+# Older downloads, scripts and unused pictures
+*.vsix
+clean_up.sh
+icon.png
+media/banner.jpg
+media/*.bak
