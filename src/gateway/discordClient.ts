@@ -8,6 +8,7 @@ export class DiscordClient extends EventEmitter {
 	private appId: string;
 	private sdkPath: string | undefined;
 	private token: string | null = null;
+	private refreshToken: string | undefined;
 	private connected: boolean = false;
 	private currentUser: any = null;
 	private guilds: any[] = [];
@@ -18,8 +19,9 @@ export class DiscordClient extends EventEmitter {
 		this.sdkPath = sdkPath;
 	}
 
-	setToken(token: string) {
+	setToken(token: string, refreshToken?: string) {
 		this.token = token;
+		this.refreshToken = refreshToken;
 	}
 
 	async connect(): Promise<void> {
@@ -29,9 +31,9 @@ export class DiscordClient extends EventEmitter {
 
 			console.log('🔌 Connecting via Discord SDK...');
 
-			const success = await sdkAdapter.initialize(this.appId, tokenToUse, this.sdkPath);
+			const success = await sdkAdapter.initialize(this.appId, tokenToUse, this.sdkPath, this.refreshToken);
 			if (!success) {
-				throw new Error('SDK initialization failed - Discord app may not be running');
+				throw new Error(sdkAdapter.lastError || 'Discord did not answer. Is the Discord app running?');
 			}
 
 			this.connected = true;

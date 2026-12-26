@@ -332,11 +332,28 @@ export async function activate(context: vscode.ExtensionContext) {
     richPresenceManager = new RichPresenceManager(context);
     sdkAdapterInstance = DiscordSDKAdapter.getInstance();
 
+    let askedToSignInAgain = false;
+
     // Initialize RPC Client early so Rich Presence can use it
     // (Rich Presence is already initialized above, but RPC will be null until we create it)
     try {
+      const oldSignIn = await authManager.retireOldSignIn();
+      if (oldSignIn !== 'none') {
+        askedToSignInAgain = true;
+        const outcome = oldSignIn === 'ended'
+          ? 'Your old sign-in has been ended.'
+          : 'Your old sign-in was removed from this computer, but Discord could not be reached to end it. Please remove it in Discord under User Settings > Authorized Apps.';
+        vscode.window.showWarningMessage(
+          `Please sign in to Discord again. Version 0.0.6 and older could write your sign-in to VS Code's log files. ${outcome}`,
+          'Sign in'
+        ).then(choice => {
+          if (choice === 'Sign in') {
+            vscode.commands.executeCommand('discord-vscode.authenticate');
+          }
+        });
+      }
       const tokenObj = await authManager.getStoredToken();
-      if (tokenObj?.accessToken) {
+      if (tokenObj && !tokenObj.expired) {
         const appId = process.env.DISCORD_APP_ID;
         if (appId) {
           console.log('🔌 Initializing Discord RPC client for Rich Presence early...');
@@ -524,7 +541,7 @@ export async function activate(context: vscode.ExtensionContext) {
         const token = await vscode.window.showInputBox({
           prompt: 'Paste Discord OAuth token',
           password: true,
-          placeHolder: 'Get token from: https://discord.com/oauth2/authorize?client_id=1446821879095758960&response_type=token&redirect_uri=http://127.0.0.1/callback&scope=openid+sdk.social_layer+identify+email+guilds+connections+rpc'
+          placeHolder: 'Get token from: https://discord.com/oauth2/authorize?client_id=1446821879095758960&response_type=token&redirect_uri=http://127.0.0.1/callback&scope=openid+sdk.social_layer+identify+guilds+rpc'
         });
         if (token && token.length > 20) {
           await authManager.authenticateWithToken(token);
@@ -569,7 +586,10 @@ export async function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
       vscode.commands.registerCommand('discord-vscode.resetSetupWizard', async () => {
         try {
-          // Clear the token to reset configuration
+          // End the sign-in to reset configuration
+          if (await authManager.isAuthenticated()) {
+            await authManager.logout();
+          }
           await context.secrets.delete('discord-token');
           await context.secrets.delete('discord-sdk-path');
           const setupWizard = new SetupWizard(context);
@@ -1103,7 +1123,7 @@ export async function activate(context: vscode.ExtensionContext) {
       
       if (tokenObj?.accessToken) {
         const tokenToUse = `type=${tokenObj.tokenType}:${tokenObj.accessToken}`;
-        discordClient.setToken(tokenToUse);
+        discordClient.setToken(tokenToUse, tokenObj.refreshToken);
         console.log(`🔌 Connecting with: stored token`);
       } else {
         discordClient.setToken(`SDK_AUTH_REQUIRED`);
@@ -1153,37 +1173,8 @@ export async function activate(context: vscode.ExtensionContext) {
       // This ensures it catches tokens from the auth flow
       sdkAdapterInstance.on('token-received', async (tokenData: any) => {
         try {
-          console.log('💾 Storing OAuth token for persistence...');
-          
-          // Handle both old format (string) and new format (object)
-          if (typeof tokenData === 'string') {
-            // Old format - just a token string, store with 90-day expiry
-            console.log('   Token length:', tokenData.length);
-            const stored = await authManager.authenticateWithToken(tokenData);
-            if (stored) {
-              console.log('✅ Token stored successfully');
-            }
-          } else if (typeof tokenData === 'object' && tokenData.access_token) {
-            // New format - full OAuth token response with refresh token
-            console.log('   Access token length:', tokenData.access_token.length);
-            console.log('   Has refresh token:', !!tokenData.refresh_token);
-            console.log('   Expires in:', tokenData.expires_in, 'seconds');
-            
-            // Use the storeToken method which handles the full OAuth response
-            const storedToken: any = {
-              accessToken: tokenData.access_token,
-              refreshToken: tokenData.refresh_token || '',
-              tokenType: tokenData.token_type || 'Bearer',
-              expiresAt: Date.now() + (tokenData.expires_in * 1000)
-            };
-            
-            await (authManager as any).context.secrets.store('discord-token', JSON.stringify(storedToken));
-            console.log('✅ OAuth token stored successfully');
-            
-            // Verify it was stored
-            const retrieved = await authManager.getStoredToken();
-            console.log('🔍 Verification: token retrieved =', retrieved ? 'YES' : 'NO');
-          }
+          await authManager.storeSignIn(tokenData);
+          console.log('✅ Sign-in stored');
         } catch (err) {
           console.error('❌ Failed to store token:', err);
         }
@@ -1240,19 +1231,12 @@ export async function activate(context: vscode.ExtensionContext) {
           console.log(`🟡 shouldReopenWizard=false, NOT reopening wizard`);
         }
       } catch (error) {
-        // Handle connection errors
-        const prevToken = await context.secrets.get(`discord-prev-token`);
-        const currentToken = tokenObj?.accessToken || `no-token`;
-        if (prevToken && prevToken !== currentToken && tokenObj) {
-          console.log('🔄 Discord account switch detected - resetting SDK state...');
-          DiscordSDKAdapter.resetInstance();
-          sdkAdapterInstance = DiscordSDKAdapter.getInstance();
-        }
-        
-        // Store current token for next time
-        if (tokenObj) {
-          await context.secrets.store('discord-prev-token', currentToken);
-        }
+        const reason = error instanceof Error ? error.message : String(error);
+        vscode.window.showErrorMessage(`Could not connect to Discord: ${reason}`, 'Try again').then(choice => {
+          if (choice === 'Try again') {
+            vscode.commands.executeCommand('workbench.action.reloadWindow');
+          }
+        });
 
         // Note: RPC Client is now initialized early (before Discord Client connection)
         // No need to re-initialize it here
@@ -1296,14 +1280,16 @@ export async function activate(context: vscode.ExtensionContext) {
       } // Closes the try-catch block
     } else {
       console.log('⚠️ User not authenticated. Run "Discord: Authenticate" command to start using Discord features.');
-      vscode.window.showWarningMessage(
-        'Discord not authenticated',
-        'Authenticate'
-      ).then(selection => {
-        if (selection === 'Authenticate') {
-          vscode.commands.executeCommand('discord-vscode.authenticate');
-        }
-      });
+      if (!askedToSignInAgain) {
+        vscode.window.showWarningMessage(
+          'Discord not authenticated',
+          'Authenticate'
+        ).then(selection => {
+          if (selection === 'Authenticate') {
+            vscode.commands.executeCommand('discord-vscode.authenticate');
+          }
+        });
+      }
     }
   } catch (error) {
     console.error('Failed to activate Discord VS Code extension:', error);

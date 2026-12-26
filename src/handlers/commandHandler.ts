@@ -78,7 +78,6 @@ export class CommandHandler {
 			vscode.commands.registerCommand('discord-vscode.logout', async () => {
 				try {
 					await this.authManager.logout();
-					vscode.window.showInformationMessage('✓ Successfully logged out');
 				} catch (error) {
 					vscode.window.showErrorMessage('Logout failed: ' + (error as Error).message);
 				}

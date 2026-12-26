@@ -461,7 +461,7 @@ export class DiscordSubprocess extends EventEmitter {
     /**
      * Send a command and wait for response
      * 
-     * Timeout: 60s for initialize (user approval), 20s for lobby creation, 15s for other commands
+     * Timeout: 240s for initialize (includes waiting for the user to approve in Discord), 20s for lobby creation, 15s for other commands
      */
     private async sendCommand(command: string, args?: Record<string, any>): Promise<DiscordResponse> {
         return new Promise((resolve, reject) => {
@@ -475,7 +475,7 @@ export class DiscordSubprocess extends EventEmitter {
 
             // Short timeout for synchronous commands, longer for callback-based operations
             const syncCommands = ['get_lobby_ids', 'get_guild_channels', 'get_guilds', 'get_relationships', 'get_message'];
-            const timeout = command === 'initialize' ? 60000 : command === 'create_lobby' ? 20000 : syncCommands.includes(command) ? 5000 : 15000;
+            const timeout = command === 'initialize' ? 240000 : command === 'create_lobby' ? 20000 : syncCommands.includes(command) ? 5000 : 15000;
             
             const timeoutId = setTimeout(() => {
                 this.pendingRequests.delete(id);
@@ -535,23 +535,24 @@ export class DiscordSubprocess extends EventEmitter {
     /**
      * Initialize Discord connection with app ID and token
      */
-    async initialize(appId: string, token: string): Promise<boolean> {
-        try {
-            console.log('[DiscordSubprocess] Initializing with app_id:', appId, 'token_length:', token.length);
-            const resp = await this.sendCommand('initialize', { 
-                app_id: appId,
-                token: token 
-            });
-            if (resp.success) {
-                console.log('[DiscordSubprocess] Initialized successfully');
-                return true;
-            } else {
-                console.error('[DiscordSubprocess] Init failed:', resp.error);
-                return false;
-            }
-        } catch (error) {
-            console.error('[DiscordSubprocess] Initialize error:', error);
-            return false;
+    async initialize(appId: string, token: string, refreshToken?: string): Promise<void> {
+        const resp = await this.sendCommand('initialize', {
+            app_id: appId,
+            token,
+            refresh_token: refreshToken || ''
+        });
+        if (!resp.success) {
+            throw new Error(resp.error || 'Discord did not accept the connection');
+        }
+    }
+
+    /**
+     * End a sign-in at Discord, so its tokens stop working
+     */
+    async revokeToken(appId: string, token: string): Promise<void> {
+        const resp = await this.sendCommand('revoke_token', { app_id: appId, token });
+        if (!resp.success) {
+            throw new Error(resp.error || 'Discord did not end the sign-in');
         }
     }
 

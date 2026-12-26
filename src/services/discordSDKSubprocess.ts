@@ -42,6 +42,8 @@ export class DiscordSDKAdapter extends EventEmitter {
     private subprocess: DiscordSubprocess | null = null;
     private appId: string = '';
     private token: string = '';
+    /** Why the last connection attempt failed, in words that can be shown to the user */
+    lastError = '';
     private guilds: Map<string, Guild> = new Map();
     private channels: Map<string, Channel> = new Map();
     
@@ -108,7 +110,7 @@ export class DiscordSDKAdapter extends EventEmitter {
     /**
      * Initialize the Discord SDK
      */
-    async initialize(appId: string, token: string, sdkPath?: string): Promise<boolean> {
+    async initialize(appId: string, token: string, sdkPath?: string, refreshToken?: string): Promise<boolean> {
         // If already initialized with the SAME app ID and token, return ready state
         if ((this.state === 'CONNECTING' || this.state === 'READY') && 
             this.appId === appId && 
@@ -154,10 +156,7 @@ export class DiscordSDKAdapter extends EventEmitter {
 
             // Initialize Discord with app ID and token
             console.log('[DiscordSDKAdapter] Sending initialization to subprocess with app_id:', appId);
-            const success = await this.subprocess.initialize(appId, token);
-            if (!success) {
-                throw new Error('Failed to initialize Discord');
-            }
+            await this.subprocess.initialize(appId, token, refreshToken);
 
             this.state = 'READY';
             this.emit('state-change', 'READY');
@@ -165,8 +164,9 @@ export class DiscordSDKAdapter extends EventEmitter {
             return true;
         } catch (error) {
             this.state = 'ERROR';
+            this.lastError = error instanceof Error ? error.message : String(error);
             this.emit('state-change', 'ERROR');
-            console.error('[DiscordSDKAdapter] Initialization failed:', error);
+            console.error('[DiscordSDKAdapter] Initialization failed:', this.lastError);
             
             // Clean up subprocess without blocking
             if (this.subprocess) {
@@ -175,6 +175,23 @@ export class DiscordSDKAdapter extends EventEmitter {
             }
             
             return false;
+        }
+    }
+
+    /**
+     * End a sign-in at Discord. Starts the helper for a moment if it is not running.
+     */
+    async revokeToken(appId: string, token: string, sdkPath?: string): Promise<void> {
+        if (this.subprocess) {
+            await this.subprocess.revokeToken(appId, token);
+            return;
+        }
+        const helper = new DiscordSubprocess(sdkPath);
+        try {
+            await helper.start();
+            await helper.revokeToken(appId, token);
+        } finally {
+            await helper.disconnect();
         }
     }
 
